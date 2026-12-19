@@ -1,0 +1,55 @@
+{
+  "$id": "workspace",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "engine"],
+  "properties": {
+    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "engine": {"type": "string", "minLength": 1},
+    "description": {"type": "string"},
+    "default_profile": {"type": "string", "minLength": 1},
+    "warn_total_writers": {"type": "integer", "minimum": 1},
+    "landing": {"$ref": "common#/$defs/landing"},
+    "ledger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tasks": {"type": "string"},
+        "board": {"type": "string"},
+        "plans": {"type": "string"},
+        "decisions": {"type": "string"},
+        "handoff": {"type": "string"},
+        "constraints": {"type": "string"}
+      }
+    },
+    "rotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "block_precompact_when_dirty": {"type": "boolean"},
+        "rotate_on_milestone": {"type": "boolean"}
+      }
+    },
+    "full_runs": {"$ref": "common#/$defs/full"},
+    "brief": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_chars": {"type": "integer", "minimum": 500}
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["capacity"],
+        "properties": {
+          "capacity": {"type": "integer", "minimum": 1},
+          "description": {"type": "string"}
+        }
+      }
+    },
+    "permissions": {"$ref": "common#/$defs/permissions"}
+  }
+}

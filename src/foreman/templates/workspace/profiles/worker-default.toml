@@ -1,0 +1,10 @@
+description = "A worker that writes code in one product-repo worktree, within its task's `writes`"
+role = "worker"
+effort = "high"
+permission_mode = "auto"
+max_turns = 200
+hooks = ["write-scope", "steer", "kill-switch", "report-check"]
+
+[permissions]
+deny = []
+deny_commands = []

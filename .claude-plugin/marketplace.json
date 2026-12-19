@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "foreman-local",
+  "description": "The foreman engine, served from this checkout",
+  "owner": {
+    "name": "dstout-devops"
+  },
+  "plugins": [
+    {
+      "name": "foreman",
+      "description": "Coordinate Claude Code worker sessions across repos from a workspace of config and an on-disk task ledger",
+      "version": "0.1.0",
+      "source": "./plugin",
+      "category": "development"
+    }
+  ]
+}

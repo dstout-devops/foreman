@@ -1,0 +1,30 @@
+# A foreman workspace: which repos foreman coordinates, how its workers are configured, and (beside this file)
+# the task ledger. Every key is described in the engine's docs/config.md.
+
+name = "{{name}}"
+engine = "{{engine}}"
+description = ""
+
+default_profile = "worker-default"
+warn_total_writers = 4       # BOARD.md flags more writing tasks than this across all repos
+landing = "pr-owner-merges"  # pr | pr-owner-merges | local-merge
+
+[rotation]
+block_precompact_when_dirty = true  # refuse compaction while ledger files are uncommitted
+rotate_on_milestone = true
+
+[full_runs]
+every_merges = 5   # run a repo's full tier after this many merges to its default branch...
+max_age_h = 24     # ...or when the last full run is older than this
+
+[brief]
+max_chars = 8000
+
+# Named resources that only so many tasks may use at once (a repo maps globs to them in uses_resources).
+[resources]
+# editor = { capacity = 1, description = "the one GUI editor per checkout" }
+
+# Added to every worker, under the repo and profile layers. Deny wins over allow and ask.
+[permissions]
+deny = []
+deny_commands = []

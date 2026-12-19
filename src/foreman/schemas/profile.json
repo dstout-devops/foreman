@@ -1,0 +1,24 @@
+{
+  "$id": "profile",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "description": {"type": "string"},
+    "extends": {"type": "string", "minLength": 1},
+    "role": {"type": "string", "enum": ["worker", "reviewer", "coordinator"]},
+    "model": {"type": "string", "minLength": 1},
+    "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]},
+    "permission_mode": {"type": "string", "enum": ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"]},
+    "max_turns": {"type": "integer", "minimum": 1},
+    "max_budget_usd": {"type": "number", "minimum": 0},
+    "allowed_tools": {"$ref": "common#/$defs/strings"},
+    "disallowed_tools": {"$ref": "common#/$defs/strings"},
+    "hooks": {
+      "type": "array",
+      "items": {"type": "string", "enum": ["write-scope", "steer", "kill-switch", "report-check"]}
+    },
+    "plugins": {"$ref": "common#/$defs/strings"},
+    "add_dirs": {"$ref": "common#/$defs/strings"},
+    "permissions": {"$ref": "common#/$defs/permissions"}
+  }
+}

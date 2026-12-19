@@ -1,0 +1,28 @@
+{
+  "$id": "task",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "repo", "title", "status"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "repo": {"type": "string", "minLength": 1},
+    "title": {"type": "string", "minLength": 1},
+    "status": {
+      "type": "string",
+      "enum": ["draft", "ready", "claimed", "working", "review", "landing", "done", "blocked", "dropped"]
+    },
+    "writer": {"type": "string"},
+    "lease_until": {"type": "string"},
+    "branch": {"type": "string"},
+    "worktree": {"type": "string"},
+    "writes": {"$ref": "common#/$defs/globs"},
+    "reads": {"$ref": "common#/$defs/globs"},
+    "tier": {"$ref": "common#/$defs/tier"},
+    "depends_on": {"$ref": "common#/$defs/strings"},
+    "plan": {"type": "string"},
+    "profile": {"type": "string"},
+    "blocked_on": {"type": "string"},
+    "created": {"type": "string"},
+    "updated": {"type": "string"}
+  }
+}

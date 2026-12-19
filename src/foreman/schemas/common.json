@@ -1,0 +1,61 @@
+{
+  "$id": "common",
+  "$defs": {
+    "tier": {"type": "string", "enum": ["lint", "fast", "seam", "full"]},
+    "globs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "strings": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "landing": {"type": "string", "enum": ["pr", "pr-owner-merges", "local-merge"]},
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": {"$ref": "#/$defs/strings"},
+        "ask": {"$ref": "#/$defs/strings"},
+        "deny": {"$ref": "#/$defs/strings"},
+        "allow_commands": {"$ref": "#/$defs/strings"},
+        "ask_commands": {"$ref": "#/$defs/strings"},
+        "deny_commands": {"$ref": "#/$defs/strings"}
+      }
+    },
+    "tiers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "unknown": {"$ref": "#/$defs/tier"},
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["glob", "tier"],
+            "properties": {
+              "glob": {"type": "string", "minLength": 1},
+              "tier": {"$ref": "#/$defs/tier"},
+              "why": {"type": "string"}
+            }
+          }
+        },
+        "commands": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lint": {"type": "string"},
+            "fast": {"type": "string"},
+            "seam": {"type": "string"},
+            "full": {"type": "string"}
+          }
+        }
+      }
+    },
+    "full": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {"type": "string", "minLength": 1},
+        "checkout": {"type": "string", "minLength": 1},
+        "every_merges": {"type": "integer", "minimum": 1},
+        "max_age_h": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "$id": "repo",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["path"],
+  "properties": {
+    "description": {"type": "string"},
+    "path": {"type": "string", "minLength": 1},
+    "remote": {"type": "string"},
+    "local_only": {"type": "boolean"},
+    "default_branch": {"type": "string", "minLength": 1},
+    "max_writers": {"type": "integer", "minimum": 0},
+    "profile": {"type": "string", "minLength": 1},
+    "landing": {"$ref": "common#/$defs/landing"},
+    "uses_resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["resource", "globs"],
+        "properties": {
+          "resource": {"type": "string", "minLength": 1},
+          "globs": {"$ref": "common#/$defs/globs"}
+        }
+      }
+    },
+    "worktree": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_ref": {"type": "string"},
+        "setup": {"type": "string"}
+      }
+    },
+    "tiers": {"$ref": "common#/$defs/tiers"},
+    "escalate": {"$ref": "common#/$defs/globs"},
+    "full": {"$ref": "common#/$defs/full"},
+    "permissions": {"$ref": "common#/$defs/permissions"},
+    "env": {"type": "object", "additionalProperties": {"type": "string"}}
+  }
+}

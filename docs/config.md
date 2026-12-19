@@ -1,0 +1,114 @@
+# Configuration reference
+
+All files are TOML, validated by `foreman lint` against `src/foreman/schemas/*.json`. Unknown keys are errors, so a
+typo never silently does nothing. Paths in TOML may use forward slashes on Windows (`"C:/git/app"`).
+
+## workspace.toml
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string, `^[a-z0-9][a-z0-9-]*$` | required | the workspace's name |
+| `engine` | version range | required | engine versions this workspace works with, e.g. `">=0.1,<0.2"` (`>=`, `>`, `<=`, `<`, `==`) |
+| `description` | string | | |
+| `default_profile` | string | `worker-default` | profile for repos that name none; must exist in `profiles/` |
+| `warn_total_writers` | int ≥1 | 4 | the board and lint warn above this many writing tasks across all repos |
+| `landing` | `pr` \| `pr-owner-merges` \| `local-merge` | | default landing mode for repos |
+| `[ledger]` | table | see below | where the ledger lives, relative to the workspace root |
+| `[rotation]` | `block_precompact_when_dirty`, `rotate_on_milestone` (bool) | | coordinator rotation policy (phase 2 hooks read it) |
+| `[full_runs]` | `every_merges`, `max_age_h` (int) | | default trigger for a repo's full tier after merge |
+| `[brief]` | `max_chars` (int ≥500) | 8000 | cap on `foreman brief` |
+| `[resources.<name>]` | `capacity` (int ≥1), `description` | | an exclusive resource: at most `capacity` writing tasks may use it |
+| `[permissions]` | see Permissions | | added to every worker |
+
+`[ledger]` keys and defaults: `tasks = "board/tasks"`, `board = "board/BOARD.md"`, `plans = "plans"`,
+`decisions = "decisions"`, `handoff = "handoff/LATEST.md"`, `constraints = "CONSTRAINTS.md"`.
+
+## repos/&lt;name&gt;.toml
+The file name is the repo's name in tasks.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `path` | string | required | the repo's main checkout; relative paths are from the workspace root |
+| `remote` | string | | its remote URL |
+| `local_only` | bool | false | no remote: never push |
+| `default_branch` | string | `main` | |
+| `max_writers` | int ≥0 | 1 | writing tasks (`claimed`, `working`) allowed at once; 0 pauses the repo |
+| `profile` | string | workspace `default_profile` | the worker profile for this repo |
+| `landing` | landing mode | workspace `landing` | |
+| `uses_resources` | array of `{ resource, globs }` | | a task whose `writes` may overlap `globs` uses `resource` |
+| `[worktree]` | `base_ref`, `setup` (strings) | | what new worktrees branch from; a command to prepare one |
+| `[tiers]` | see Tiers | | |
+| `escalate` | globs | | any changed path matching one forces `full` before merge |
+| `[full]` | `command`, `checkout`, `every_merges`, `max_age_h` | | the full tier after merge: what runs, in which dedicated checkout, how often |
+| `[permissions]` | see Permissions | | |
+| `[env]` | string → string | | added to the worker's environment |
+
+### .foreman/repo.toml (optional, in the product repo)
+May hold only `[tiers]`, `escalate` and `[full]`. Each key present replaces the workspace's value for that repo; the
+rest (path, caps, profile, permissions) always comes from the workspace. `foreman tier` and `foreman doctor` say
+which file a repo's tier map came from.
+
+## Tiers
+```toml
+[tiers]
+unknown = "fast"          # tier for a path no rule matches (never let it be lint)
+rules = [                 # first match wins: specific before general
+  { glob = "docs/**", tier = "lint", why = "prose only" },
+  { glob = "src/net/**", tier = "seam" },
+  { glob = "src/**", tier = "fast" },
+]
+[tiers.commands]          # {base} and {head} are substituted
+lint = "make lint"
+fast = "make test BASE={base}"
+seam = "make test-integration"
+full = "make test-all"
+```
+Tiers rank `lint < fast < seam < full`; a change takes the highest of its paths' tiers.
+
+### Globs
+Repo-relative, gitignore-style: a pattern containing `/` is anchored at the root (`docs/**`); one without matches
+the basename at any depth (`*.md`); `**` spans directories (including none); `*` and `?` stay in one segment; a
+trailing `/` means everything under it; `{a,b}` alternatives expand.
+
+## profiles/&lt;name&gt;.toml
+| Key | Type | Meaning |
+|---|---|---|
+| `extends` | profile name | inherit; tables merge, lists concatenate, scalars override; cycles are errors |
+| `description` | string | |
+| `role` | `worker` \| `reviewer` \| `coordinator` | sets `FOREMAN_ROLE` |
+| `model` | string | written as the settings' `model` |
+| `effort` | `low` … `max` | passed at dispatch |
+| `permission_mode` | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` | the settings' `permissions.defaultMode` |
+| `max_turns`, `max_budget_usd` | int, number | limits passed at dispatch |
+| `allowed_tools`, `disallowed_tools` | strings | tool allow and deny lists |
+| `hooks` | `write-scope`, `steer`, `kill-switch`, `report-check` | which worker hooks are on (phase 3) |
+| `plugins`, `add_dirs` | strings | extra plugins and directories for the worker |
+| `[permissions]` | see Permissions | |
+
+## Permissions
+The same table in workspace, repo and profile files:
+```toml
+[permissions]
+allow = ["Read(./src/**)"]          # Claude Code permission rules, verbatim
+ask = []
+deny = ["Edit(./generated/**)"]
+allow_commands = []                  # shell command globs: each becomes Bash(...) and PowerShell(...)
+ask_commands = []
+deny_commands = ["make test-all*"]
+```
+Layers, lowest first: engine baseline → workspace → repo → profile. Deny wins over allow and ask from any layer.
+`foreman explain <task>` (or `--repo R --profile P`) shows every rule with its source; `--json` prints the settings
+a worker would be started with.
+
+## Task frontmatter
+| Key | Meaning |
+|---|---|
+| `id` | `^[a-z0-9][a-z0-9-]*$`; equals the file name |
+| `title`, `repo`, `status` | required; status is one of draft, ready, claimed, working, review, landing, done, blocked, dropped |
+| `writes`, `reads` | globs; required for a writing task; in-flight tasks of one repo must not overlap |
+| `depends_on` | task ids |
+| `tier` | the tier the change is expected to need |
+| `profile` | overrides the repo's profile |
+| `writer`, `lease_until`, `branch`, `worktree` | set at claim and dispatch |
+| `plan` | path of the plan it belongs to |
+| `blocked_on` | who or what it waits for |
+| `created`, `updated` | ISO-8601 UTC |

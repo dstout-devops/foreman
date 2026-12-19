@@ -1,0 +1,11 @@
+{
+  "$id": "repo-override",
+  "description": "A repo's own .foreman/repo.toml: when present, its keys replace the workspace's for that repo",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "tiers": {"$ref": "common#/$defs/tiers"},
+    "escalate": {"$ref": "common#/$defs/globs"},
+    "full": {"$ref": "common#/$defs/full"}
+  }
+}
