@@ -110,6 +110,17 @@ frontmatter, hooks, headless JSON.
 - Projects cloud threads skip `.claude/settings.json` hooks and cannot reach local tools: not the runtime for local
   repos, possibly later for cloud-friendly ones.
 
+## 3b. Measured here (2026-12-19, Windows 11, Claude Code 2.1.334)
+- `claude --bg` refuses an untrusted folder; trust does not reach a hand-made worktree folder. `--bg --worktree
+  <name>` from a trusted checkout works: Claude makes `.claude/worktrees/<name>` on branch `worktree-<name>`.
+- `--add-dir` refuses an untrusted folder too.
+- A `--worktree` session cannot edit outside its worktree, `--add-dir` folders included. The worker did not work
+  around the refusal through the shell, and asked instead.
+- `env` from `--settings` reaches tools; hooks in a `--settings` file run (exec form, `command` + `args`).
+- `claude agents --json --all` reports `status` (idle, ...) and `state` (done, blocked, ...) per session;
+  `claude rm` refuses a worktree with unpushed commits unless given its `--discard-unpushed` token.
+- In `claude -p`, `/compact` is sent as a prompt: PreCompact cannot be exercised headless.
+
 ## 4. What was evaluated and not adopted
 - **Graphify** (code knowledge graph): watch. No Unity asset indexing, its graphs never refresh in linked worktrees
   (issue #5130), `affected` takes a node rather than a diff, C# call-edge gaps, vendor-only evidence.

@@ -29,7 +29,7 @@ foreman doctor
 foreman lint
 ```
 
-## Commands (0.1.1)
+## Commands (0.1.2)
 | Command | Does |
 |---|---|
 | `foreman init <path>` | create a workspace from the templates |
@@ -46,13 +46,16 @@ foreman lint
 | `foreman commit -m M` | regenerate the board, refuse on lint errors, commit the workspace (`--check`: list uncommitted paths) |
 | `foreman rotate` | commit a rewritten handoff so a fresh coordinator can take over |
 | `foreman garden` | report stale tasks, expired leases, orphan worktrees, finished plans; changes nothing |
+| `foreman dispatch <id>` | claim a ready task and start a background worker in its own worktree (`--dry-run` shows the command and any refusal) |
+| `foreman steer <id> "..."` / `foreman stop <id>` | tell a running worker something / stop it (it may only report) |
+| `foreman land check\|open\|done <id>` | check a worker's branch (scope, tier, conflicts, evidence); push and open its PR; close it once merged and tell sibling tasks |
 
-Plugin (`/foreman:plan`, `/foreman:rotate`, `/foreman:garden`, plus hooks): in a session whose directory is inside a
+Plugin (`/foreman:plan`, `dispatch`, `land`, `rotate`, `garden`, `onboard`; agents `reviewer` and `evidence-checker`; coordinator hooks): in a session whose directory is inside a
 workspace, the brief is injected at start, resume, `/clear` and after compaction; compaction is refused while the
 workspace has uncommitted changes; each turn ends with the board regenerated and the ledger lint-clean. Outside a
 workspace the hooks do nothing. The hooks run `python`, which must be the Python foreman is installed in.
 
-Dispatch, landing and the reconciler arrive in phases 3-4 ([architecture](docs/architecture.md#phases)).
+The reconciler and the full-tier runner arrive in phase 4 ([architecture](docs/architecture.md#phases)).
 
 ## Develop
 ```

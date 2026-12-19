@@ -18,6 +18,7 @@ typo never silently does nothing. Paths in TOML may use forward slashes on Windo
 | `[brief]` | `max_chars` (int ≥500) | 8000 | cap on `foreman brief` |
 | `[resources.<name>]` | `capacity` (int ≥1), `description` | | an exclusive resource: at most `capacity` writing tasks may use it |
 | `[permissions]` | see Permissions | | added to every worker |
+| `[dispatch]` | `lease_hours` (int, 8), `add_workspace_dir` (bool, true), `plugin_dir`, `claude` (strings) | | worker launch: lease length; give workers the workspace with `--add-dir`; a `--plugin-dir` for workers; the `claude` executable |
 
 `[ledger]` keys and defaults: `tasks = "board/tasks"`, `board = "board/BOARD.md"`, `plans = "plans"`,
 `decisions = "decisions"`, `handoff = "handoff/LATEST.md"`, `constraints = "CONSTRAINTS.md"`.
@@ -78,9 +79,9 @@ trailing `/` means everything under it; `{a,b}` alternatives expand.
 | `model` | string | written as the settings' `model` |
 | `effort` | `low` … `max` | passed at dispatch |
 | `permission_mode` | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` | the settings' `permissions.defaultMode` |
-| `max_turns`, `max_budget_usd` | int, number | limits passed at dispatch |
+| `max_turns`, `max_budget_usd` | int, number | limits for print-mode runs; background workers do not take them |
 | `allowed_tools`, `disallowed_tools` | strings | tool allow and deny lists |
-| `hooks` | `write-scope`, `steer`, `kill-switch`, `report-check` | which worker hooks are on (phase 3) |
+| `hooks` | `write-scope`, `steer`, `kill-switch`, `report-check` | which worker hooks `foreman dispatch` writes into the worker's settings |
 | `plugins`, `add_dirs` | strings | extra plugins and directories for the worker |
 | `[permissions]` | see Permissions | |
 
@@ -108,7 +109,8 @@ a worker would be started with.
 | `depends_on` | task ids |
 | `tier` | the tier the change is expected to need |
 | `profile` | overrides the repo's profile |
-| `writer`, `lease_until`, `branch`, `worktree` | set at claim and dispatch |
+| `writer`, `session`, `lease_until`, `branch`, `worktree` | set by `foreman dispatch` |
+| `pr` | set by `foreman land open` |
 | `plan` | path of the plan it belongs to |
 | `blocked_on` | who or what it waits for |
 | `created`, `updated` | ISO-8601 UTC |

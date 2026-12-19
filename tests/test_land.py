@@ -1,0 +1,122 @@
+import subprocess
+
+import pytest
+
+from foreman import land
+from foreman.tasks import parse
+from tests.conftest import git
+
+
+def branch_with(repo, name, files, base="main"):
+    git(repo, "checkout", "-q", "-b", name, base)
+    for rel, text in files.items():
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", f"work on {name}")
+    git(repo, "checkout", "-q", "main")
+
+
+REPORT = "Branch b; ran `make test`: 3 passed."
+
+
+def working(workspace, tid="a", branch="b", writes=("src/**",), report=REPORT, status="working"):
+    p = workspace.task(tid, status=status, writer="s", branch=branch, writes=list(writes))
+    if report:
+        p.write_text(p.read_text(encoding="utf-8").replace("## Report\n", f"## Report\n{report}\n"), encoding="utf-8")
+    return p
+
+
+def test_check_ok(workspace):
+    branch_with(workspace.repo_path, "b", {"src/new.py": "n\n"})
+    working(workspace)
+    c = land.check(workspace.load(), "a", fetch=False)
+    assert c.ok, [str(f) for f in c.findings]
+    assert c.paths == ["src/new.py"] and c.tier.tier == "fast"
+
+
+def test_check_scope_breach_and_empty_report(workspace):
+    branch_with(workspace.repo_path, "b", {"src/new.py": "n\n", "Makefile": "x\n"})
+    working(workspace, report="")
+    msgs = "\n".join(str(f) for f in land.check(workspace.load(), "a", fetch=False).findings)
+    assert "changed Makefile, outside writes" in msgs and "Report section is empty" in msgs
+
+
+def test_check_conflict(workspace):
+    repo = workspace.repo_path
+    branch_with(repo, "b", {"src/a.py": "a = 'branch'\n"})
+    (repo / "src" / "a.py").write_text("a = 'main'\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "main moves")
+    working(workspace)
+    msgs = "\n".join(str(f) for f in land.check(workspace.load(), "a", fetch=False).findings)
+    assert "conflicts with main" in msgs and "src/a.py" in msgs
+
+
+def test_check_escalation_and_missing_branch(workspace):
+    branch_with(workspace.repo_path, "b", {".github/ci.yml": "x\n"})
+    working(workspace, writes=[".github/**"])
+    c = land.check(workspace.load(), "a", fetch=False)
+    assert c.tier.tier == "full" and any("tier full before merge" in f.message for f in c.findings)
+    working(workspace, tid="z", branch="nope")
+    assert "does not exist" in str(land.check(workspace.load(), "z", fetch=False).findings[-1])
+
+
+def test_open_pr_refuses_local_repos(workspace):
+    working(workspace, status="review")
+    with pytest.raises(land.LandError, match="local merge"):
+        land.open_pr(workspace.load(), "a")
+
+
+def test_open_pr_pushes_and_records(workspace, tmp_path):
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    git(workspace.repo_path, "remote", "add", "origin", str(remote))
+    git(workspace.repo_path, "push", "-q", "origin", "main")
+    branch_with(workspace.repo_path, "b", {"src/new.py": "n\n"})
+    working(workspace, status="review")
+    calls = []
+
+    def runner(cmd, **kw):
+        calls.append(cmd)
+        if cmd[0] == "gh":
+            return subprocess.CompletedProcess(cmd, 0, "https://example.test/pr/1\n", "")
+        return subprocess.run(cmd, **kw)
+
+    url = land.open_pr(workspace.load(), "a", runner=runner)
+    assert url == "https://example.test/pr/1"
+    t = parse(workspace.root / "board" / "tasks" / "a.md")
+    assert t.status == "landing" and t.meta["pr"] == url
+    assert git(remote, "rev-parse", "b").strip()
+    assert calls[-1][:3] == ["gh", "pr", "create"]
+
+
+def test_done_tells_siblings(workspace):
+    repo = workspace.repo_path
+    branch_with(repo, "b", {"src/new.py": "n\n"})
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge b", "b")
+    working(workspace, status="landing")
+    workspace.task("sib", status="working", writer="s2", branch="c", writes=["docs/**"])
+    workspace.task("other", status="ready", writes=["docs/x/**"])
+    ws = workspace.load()
+    told = land.done(ws, "a")
+    assert told == ["sib"]
+    assert parse(ws.root / "board" / "tasks" / "a.md").status == "done"
+    sib = parse(ws.root / "board" / "tasks" / "sib.md")
+    assert "`a` landed" in sib.sections["Landed meanwhile"]
+    assert "Landed meanwhile in app" in (ws.root / ".foreman" / "run" / "sib" / "STEER.md").read_text(encoding="utf-8")
+    working(workspace, tid="a2", branch="b", status="landing")
+    land.done(ws, "a2")
+    assert parse(ws.root / "board" / "tasks" / "sib.md").sections["Landed meanwhile"].count("landed:") == 2
+
+
+def test_done_refuses_unmerged(workspace):
+    branch_with(workspace.repo_path, "b", {"src/new.py": "n\n"})
+    working(workspace, status="landing")
+    with pytest.raises(land.LandError, match="not merged"):
+        land.done(workspace.load(), "a")
+
+
+def test_mark_review(workspace):
+    working(workspace)
+    assert land.mark_review(workspace.load(), "a").status == "review"

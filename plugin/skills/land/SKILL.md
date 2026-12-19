@@ -1,0 +1,26 @@
+---
+name: land
+description: Review and land a foreman worker's branch - mechanical checks, a clean-context review, evidence check, PR per the repo's landing mode, then close it and tell sibling tasks. Use when a worker has finished (its session is done and its Report is written).
+---
+# Land a worker's branch
+
+1. **Mechanical check**: `foreman land check <id>`. It fails on: no branch or no commits; paths changed outside
+   `writes`; conflicts with the default branch; an empty Report. It warns when the change needs a higher tier than
+   planned (or `full`, from an escalation path) and when the Report names no command. A scope breach is sent back,
+   not waved through.
+2. **Evidence**: run the `evidence-checker` agent with the task file and the branch. It answers whether the
+   Report's checks are real (the commands exist for this tier, the results are plausible, nothing was weakened). If
+   in doubt, run the tier command yourself in the worktree: `foreman tier <repo> <base>...<branch>` prints it.
+3. **Review**: run the `reviewer` agent on the diff (`git diff <base>...<branch>` in the repo) with only the task's
+   Validation and Brief, not this conversation. Its first word is PASS or NEEDS_WORK.
+   - NEEDS_WORK: `foreman steer <id> "<the findings>"` if the worker is still live, else set the task back to ready
+     with the findings in its Brief and dispatch again. Do not fix it yourself in the coordinator.
+4. **Mark it**: `foreman land check <id> --mark-review` (working → review).
+5. **Land** by the repo's landing mode (`references/modes.md`):
+   - `pr` / `pr-owner-merges`: `foreman land open <id>` pushes the branch and opens the PR; never merge it. Tell
+     the owner the PR, the tier, and the review verdict.
+   - `local-merge`: tell the owner the branch to merge; foreman does not merge.
+6. **Once merged**: `foreman land done <id>`. It marks the task done and appends a note to every other in-flight
+   task in the repo (`## Landed meanwhile`), steering live workers to rebase. Then `foreman commit`.
+7. The tier `full` for that repo runs after merge, per its `[full]` policy (phase 4's runner); a red full run
+   becomes a bisect task.

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from importlib.resources import files
 from pathlib import Path
 
-from . import __version__, brief, doctor, garden, ledger, ops, perms, tier
+from . import __version__, brief, dispatch, doctor, garden, land, ledger, ops, perms, tier
 from .config import ConfigError, Workspace, find_root, load
 from .tasks import Task, TaskFormatError, parse, parse_text, write
 from .workspace_init import init
@@ -271,6 +271,65 @@ def cmd_garden(args) -> int:
     return 0
 
 
+def cmd_dispatch(args) -> int:
+    ws = _workspace(args)
+    if args.dry_run:
+        p = dispatch.plan(ws, args.id)
+        if args.json:
+            print(json.dumps({**p.as_dict(), "findings": [str(f) for f in p.findings]}, indent=2))
+        else:
+            print(f"{p.task.id}: profile {p.profile}, session {p.session_name}, branch {p.branch}")
+            print(f"  worktree {p.worktree}")
+            print(f"  lease until {p.lease_until}")
+            print("  argv: " + " ".join(a if " " not in a else repr(a[:60] + "...") for a in p.argv))
+            for f in p.findings:
+                print(f"  {f}")
+            print("would dispatch" if not any(f.level == "error" for f in p.findings) else "would refuse")
+        return 1 if any(f.level == "error" for f in p.findings) else 0
+    p = dispatch.dispatch(ws, args.id, commit=not args.no_commit)
+    print(f"{p.task.id}: working in background session {p.task.meta.get('session')} ({p.session_name})")
+    print(f"  worktree {p.worktree} on {p.branch}; follow with `claude logs {p.session_name}`")
+    return 0
+
+
+def cmd_steer(args) -> int:
+    ws = _workspace(args)
+    print(f"wrote {dispatch.steer(ws, args.id, args.message)}: the worker sees it after its next tool call")
+    return 0
+
+
+def cmd_stop(args) -> int:
+    ws = _workspace(args)
+    print(f"wrote {dispatch.stop(ws, args.id, args.reason)}: the worker's next tool call is refused except its Report")
+    return 0
+
+
+def _print_check(c) -> None:
+    t = c.tier
+    print(f"{c.task.id}: {len(c.paths)} paths changed against {c.base}; tier {t.tier if t else '?'}"
+          + (f"  ->  {t.command}" if t and t.command else ""))
+    for f in c.findings:
+        print(f"  {f}")
+    print("ok to review" if c.ok else "not ready")
+
+
+def cmd_land(args) -> int:
+    ws = _workspace(args)
+    if args.land_command == "check":
+        c = land.check(ws, args.id, fetch=not args.no_fetch)
+        _print_check(c)
+        if c.ok and args.mark_review:
+            land.mark_review(ws, args.id)
+            print(f"{args.id}: -> review")
+        return 0 if c.ok else 1
+    if args.land_command == "open":
+        print(land.open_pr(ws, args.id))
+        return 0
+    told = land.done(ws, args.id, force=args.force)
+    print(f"{args.id}: done" + (f"; told {', '.join(told)}" if told else ""))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="foreman", description=__doc__)
     p.add_argument("--version", action="version", version=f"foreman {__version__}")
@@ -369,6 +428,38 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--stale-days", type=int, default=garden.STALE_DAYS, dest="stale_days")
     s.add_argument("--json", action="store_true")
     s.set_defaults(func=cmd_garden)
+
+    s = sub.add_parser("dispatch", help="start a ready task in a background worker session")
+    s.add_argument("id")
+    s.add_argument("--dry-run", action="store_true", dest="dry_run", help="show what would run; change nothing")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--no-commit", action="store_true", dest="no_commit")
+    s.set_defaults(func=cmd_dispatch)
+
+    s = sub.add_parser("steer", help="tell a running worker something (it sees it after its next tool call)")
+    s.add_argument("id")
+    s.add_argument("message")
+    s.set_defaults(func=cmd_steer)
+
+    s = sub.add_parser("stop", help="ask a worker to stop: it may only write its Report")
+    s.add_argument("id")
+    s.add_argument("--reason", default="stopped by the coordinator")
+    s.set_defaults(func=cmd_stop)
+
+    s = sub.add_parser("land", help="check a worker's branch, open its PR, close it once merged")
+    lsub = s.add_subparsers(dest="land_command", required=True)
+    t = lsub.add_parser("check", help="branch, scope, tier, conflicts, report evidence")
+    t.add_argument("id")
+    t.add_argument("--no-fetch", action="store_true", dest="no_fetch")
+    t.add_argument("--mark-review", action="store_true", dest="mark_review", help="move working -> review if ok")
+    t.set_defaults(func=cmd_land)
+    t = lsub.add_parser("open", help="push the branch and open a PR (never merges)")
+    t.add_argument("id")
+    t.set_defaults(func=cmd_land)
+    t = lsub.add_parser("done", help="once merged: done, and tell in-flight siblings what landed")
+    t.add_argument("id")
+    t.add_argument("--force", action="store_true")
+    t.set_defaults(func=cmd_land)
     return p
 
 
@@ -381,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
         for p in e.problems:
             print(f"  {p}", file=sys.stderr)
         return 2
-    except (UsageError, ops.OpError, FileExistsError, TaskFormatError, RuntimeError) as e:
+    except (UsageError, ops.OpError, dispatch.DispatchError, land.LandError, FileExistsError, TaskFormatError, RuntimeError) as e:
         print(f"foreman: {e}", file=sys.stderr)
         return 2
 

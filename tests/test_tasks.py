@@ -53,3 +53,16 @@ def test_render_orders_keys():
     t = Task(path=Path("a.md"), meta={"updated": "u", "status": "ready", "id": "a", "zz": True}, body="\n## Brief\n")
     head = render(t).split("+++")[1].strip().splitlines()
     assert head == ['id = "a"', 'status = "ready"', 'updated = "u"', "zz = true"]
+
+
+def test_set_section_replaces_one_section():
+    from foreman.tasks import set_section
+    t = parse_text(TEXT + "\n## Landed meanwhile\n- x\n", Path("t1.md"))
+    set_section(t, "Report", "Ran `make`: ok.")
+    again = parse_text(render(t), Path("t1.md"))
+    assert again.sections == {"Brief": "Do the thing.", "Report": "Ran `make`: ok.", "Landed meanwhile": "- x"}
+    set_section(again, "Report", "second")
+    set_section(again, "Notes", "new one")
+    third = parse_text(render(again), Path("t1.md"))
+    assert third.sections["Report"] == "second" and third.sections["Notes"] == "new one"
+    assert third.sections["Landed meanwhile"] == "- x"

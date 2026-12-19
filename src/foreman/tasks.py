@@ -14,7 +14,7 @@ WRITING = ("claimed", "working")                     # count against a repo's ma
 IN_FLIGHT = ("claimed", "working", "review", "landing")  # their branches are unmerged: writes must not overlap
 OPEN = ("draft", "ready") + IN_FLIGHT + ("blocked",)
 SECTIONS = ("Brief", "Validation", "Report", "Landed meanwhile")
-KEY_ORDER = ("id", "title", "repo", "status", "tier", "profile", "writer", "lease_until", "branch", "worktree",
+KEY_ORDER = ("id", "title", "repo", "status", "tier", "profile", "writer", "session", "lease_until", "branch", "worktree", "pr",
              "writes", "reads", "depends_on", "plan", "blocked_on", "created", "updated")
 
 
@@ -119,3 +119,17 @@ def load_all(tasks_dir: Path) -> tuple[list[Task], list[str]]:
         except TaskFormatError as e:
             problems.append(str(e))
     return tasks, problems
+
+
+def set_section(task: Task, name: str, text: str) -> None:
+    """Replace the body of `## <name>` (adding the section at the end if missing)."""
+    body = task.body.replace("\r\n", "\n")
+    head = f"\n## {name}\n"
+    if head not in body:
+        body = body.rstrip("\n") + "\n" + head
+    start = body.index(head) + len(head)
+    nxt = body.find("\n## ", start - 1)
+    end = len(body) if nxt < 0 else nxt
+    rest = ("\n" + body[end + 1:]) if nxt >= 0 else ""
+    task.body = body[:start] + text.strip("\n") + "\n" + rest
+    task.sections = split_sections(task.body)

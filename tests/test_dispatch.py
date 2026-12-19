@@ -1,0 +1,99 @@
+import json
+
+import pytest
+
+from foreman import dispatch, ops
+from foreman.tasks import parse
+
+
+def ready(workspace, tid="a", **meta):
+    return workspace.task(tid, status="ready", writes=meta.pop("writes", ["src/a/**"]), **meta)
+
+
+def test_plan_renders_settings_and_command(workspace):
+    ready(workspace, tier="fast")
+    p = dispatch.plan(workspace.load(), "a")
+    assert not p.findings
+    assert p.session_name == "foreman-a" and p.branch == "worktree-a"
+    assert p.worktree == workspace.repo_path / ".claude" / "worktrees" / "a"
+    argv = p.argv
+    assert argv[:6] == ["claude", "--bg", "--name", "foreman-a", "--worktree", "a"]
+    assert "--add-dir" in argv and str(workspace.root) in argv
+    assert "`make test`" in argv[-1] and "src/a/**" in argv[-1]
+    hooks = p.settings["hooks"]
+    assert hooks["PreToolUse"][0]["matcher"] == "*"
+    args = hooks["PreToolUse"][0]["hooks"][0]["args"]
+    assert args[:3] == ["-m", "foreman.hooks", "worker-pre-tool"] and args[4] == "a"
+    assert "Stop" in hooks and "PostToolUse" in hooks
+    assert p.settings["env"]["FOREMAN_TASK"] == "a"
+    assert "Bash(git push --force*)" in p.settings["permissions"]["deny"]
+
+
+def test_plan_refuses_overlap_caps_and_deps(workspace):
+    workspace.task("w", status="working", writer="s", branch="b", writes=["src/**"])
+    workspace.task("dep", status="ready", writes=["docs/**"])
+    ready(workspace, depends_on=["dep"])
+    msgs = "\n".join(str(f) for f in dispatch.plan(workspace.load(), "a").findings)
+    assert "may overlap" in msgs and "dependency 'dep' is 'ready'" in msgs
+
+
+def test_plan_refuses_non_ready(workspace):
+    workspace.task("a", status="draft", writes=["src/**"])
+    assert "only ready tasks" in str(dispatch.plan(workspace.load(), "a").findings[0])
+
+
+def test_dispatch_claims_launches_and_records(git_ws):
+    ready(git_ws)
+    ws = git_ws.load()
+    ops.commit(ws, "a ready")
+    seen = {}
+
+    def fake(argv, cwd):
+        seen["argv"], seen["cwd"] = argv, cwd
+        assert parse(ws.ledger_path("tasks") / "a.md").status == "claimed"   # claimed before launch
+        return "7c98c93a"
+
+    p = dispatch.dispatch(ws, "a", launch=fake)
+    t = parse(ws.ledger_path("tasks") / "a.md")
+    assert t.status == "working" and t.meta["session"] == "7c98c93a" and t.meta["writer"] == "foreman-a"
+    assert seen["cwd"] == git_ws.repo_path
+    settings = json.loads(p.settings_path.read_text(encoding="utf-8"))
+    assert settings["env"]["FOREMAN_TASK"] == "a"
+    assert ops.dirty(ws) == []                                             # .foreman/run is gitignored
+
+
+def test_dispatch_failure_puts_task_back(git_ws):
+    ready(git_ws)
+    ws = git_ws.load()
+
+    def boom(argv, cwd):
+        raise dispatch.DispatchError("not trusted")
+
+    with pytest.raises(dispatch.DispatchError):
+        dispatch.dispatch(ws, "a", launch=boom)
+    t = parse(ws.ledger_path("tasks") / "a.md")
+    assert t.status == "ready" and "writer" not in t.meta
+
+
+def test_dispatch_refuses_with_errors(workspace):
+    workspace.task("a", status="ready")   # no writes
+    with pytest.raises(dispatch.DispatchError, match="no `writes`"):
+        dispatch.dispatch(workspace.load(), "a", launch=lambda a, c: "x", commit=False)
+
+
+def test_launch_parses_session_id(monkeypatch):
+    class Out:
+        returncode, stdout, stderr = 0, "backgrounded · 7c98c93a · foreman-a\n", ""
+    monkeypatch.setattr(dispatch.subprocess, "run", lambda *a, **k: Out())
+    assert dispatch._launch(["claude"], None) == "7c98c93a"
+    Out.stdout, Out.stderr = "", "Workspace not trusted."
+    with pytest.raises(dispatch.DispatchError, match="not trusted"):
+        dispatch._launch(["claude"], None)
+
+
+def test_steer_and_stop_files(workspace):
+    ws = workspace.load()
+    p = dispatch.steer(ws, "a", "rebase first")
+    dispatch.steer(ws, "a", "and rerun")
+    assert p.read_text(encoding="utf-8") == "rebase first\n\nand rerun\n"
+    assert dispatch.stop(ws, "a", "owner said stop").read_text(encoding="utf-8") == "owner said stop\n"

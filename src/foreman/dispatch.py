@@ -1,0 +1,217 @@
+"""Dispatch a ready task to a worker: check it may start, render the worker's settings, claim it in the ledger,
+and start a background Claude Code session that creates its own worktree of the repo.
+
+Measured on Windows with Claude Code 2.1.334: a background session needs a trusted folder, and trust does not reach
+a worktree folder made by hand, so the worker is started from the repo's main checkout with `--worktree <name>`
+(Claude makes `<repo>/.claude/worktrees/<name>` on branch `worktree-<name>`). `--add-dir` also needs the folder
+trusted: the workspace is trusted once when the owner first opens a coordinator there.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import hooks, ledger, ops, perms
+from .config import Workspace
+from .tasks import Task, parse, write
+
+DEFAULT_LEASE_H = 8
+BACKGROUNDED = re.compile(r"backgrounded\s*\S\s*([0-9a-f]{6,})", re.I)
+
+PROMPT = """\
+You are a foreman worker. Your whole assignment is the task file {task_file} (task `{task_id}`, repo `{repo}`).
+Read it; do not edit it (it belongs to the coordinator).
+
+1. Do what its Brief says, in this worktree only, changing only paths matching its `writes`: {writes}.
+2. Follow this repo's own CLAUDE.md and rules. Satisfy every item under Validation, and run the check for the tier
+   it names ({tier_hint}). Never pass by weakening a test, a gate or a threshold.
+3. Commit on your branch with clear messages. Never push, merge, rebase onto shared branches, or delete branches.
+4. End with your Report as your final message: a line reading `REPORT`, then branch and commits; the exact check
+   commands you ran (in backticks) and their results; decisions you made; anything a sibling task should know;
+   questions for the owner. A foreman hook files it into the task file.
+
+If the coordinator steers you mid-task you will see it as context after a tool call; follow it. If you are told to
+stop, end at once with `REPORT` and where you got to."""
+
+
+class DispatchError(Exception):
+    pass
+
+
+@dataclass
+class Plan:
+    task: Task
+    profile: str
+    settings: dict
+    settings_path: Path
+    session_name: str
+    worktree_name: str
+    branch: str
+    worktree: Path
+    lease_until: str
+    argv: list[str]
+    prompt: str
+    findings: list[ledger.Finding] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {"task": self.task.id, "profile": self.profile, "settings_path": str(self.settings_path),
+                "session_name": self.session_name, "branch": self.branch, "worktree": str(self.worktree),
+                "lease_until": self.lease_until, "argv": self.argv, "settings": self.settings}
+
+
+def run_dir(ws: Workspace, task_id: str) -> Path:
+    return ws.root / ".foreman" / "run" / task_id
+
+
+def _iso(t: datetime) -> str:
+    return t.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def check(ws: Workspace, task: Task) -> list[ledger.Finding]:
+    """Lint the ledger as if this task were claimed: caps, overlapping writes, resources, dependencies."""
+    problems: list[ledger.Finding] = []
+    if task.status != "ready":
+        problems.append(ledger.Finding("error", task.id, f"status is {task.status!r}; only ready tasks dispatch"))
+    if not task.writes:
+        problems.append(ledger.Finding("error", task.id, "no `writes`: say which paths the worker may change"))
+    tasks, _ = ledger.lint(ws)
+    by_id = {t.id: t for t in tasks}
+    for dep in task.meta.get("depends_on", []):
+        if dep in by_id and by_id[dep].status != "done":
+            problems.append(ledger.Finding("error", task.id, f"dependency {dep!r} is {by_id[dep].status!r}"))
+    hypo = []
+    for t in tasks:
+        if t.id == task.id:
+            t = copy.deepcopy(t)
+            t.meta.update(status="claimed", writer="(dispatch)")
+        hypo.append(t)
+    before = {str(f) for f in ledger._concurrency(ws, tasks)}
+    problems += [f for f in ledger._concurrency(ws, hypo) if f.level == "error" and str(f) not in before]
+    return problems
+
+
+def plan(ws: Workspace, task_id: str, now: datetime | None = None) -> Plan:
+    path = ws.ledger_path("tasks") / f"{task_id}.md"
+    if not path.is_file():
+        raise DispatchError(f"no task {task_id!r} at {path}")
+    task = parse(path)
+    if task.repo not in ws.repos:
+        raise DispatchError(f"unknown repo {task.repo!r}")
+    repo = ws.repos[task.repo]
+    profile = task.meta.get("profile") or repo.data.get("profile") or ws.default_profile
+    prof = ws.resolved_profile(profile)
+    settings = perms.worker_settings(ws, task.repo, profile, task.id)
+    settings["env"]["FOREMAN_RUN_DIR"] = str(run_dir(ws, task.id))
+    settings["hooks"] = hooks.worker_hooks(sys.executable, ws.root, task.id, prof.get("hooks", []))
+    cfg = ws.data.get("dispatch", {})
+    now = now or datetime.now(timezone.utc)
+    lease = _iso(now + timedelta(hours=cfg.get("lease_hours", DEFAULT_LEASE_H)))
+    name = f"foreman-{task.id}"
+    settings_path = run_dir(ws, task.id) / "settings.json"
+
+    tier_hint = task.meta.get("tier")
+    if tier_hint and tier_hint in repo.tiers.get("commands", {}):
+        tier_hint = f"{tier_hint}: `{repo.tiers['commands'][tier_hint]}`"
+    elif not tier_hint:
+        tier_hint = f"run `foreman tier {task.repo}` in the workspace if unsure; default {repo.tiers.get('unknown', 'fast')}"
+    prompt = PROMPT.format(task_file=path.as_posix(), task_id=task.id, repo=task.repo,
+                           writes=", ".join(task.writes) or "(none)", tier_hint=tier_hint)
+
+    argv = [cfg.get("claude", "claude"), "--bg", "--name", name, "--worktree", task.id,
+            "--settings", str(settings_path)]
+    if cfg.get("add_workspace_dir", True):
+        argv += ["--add-dir", str(ws.root)]
+    if cfg.get("plugin_dir"):
+        argv += ["--plugin-dir", cfg["plugin_dir"]]
+    if prof.get("effort"):
+        argv += ["--effort", prof["effort"]]
+    if prof.get("permission_mode"):
+        argv += ["--permission-mode", prof["permission_mode"]]
+    for d in prof.get("add_dirs", []):
+        argv += ["--add-dir", d]
+    if prof.get("allowed_tools"):
+        argv += ["--allowedTools", ",".join(prof["allowed_tools"])]
+    if prof.get("disallowed_tools"):
+        argv += ["--disallowedTools", ",".join(prof["disallowed_tools"])]
+    argv.append(prompt)
+
+    p = Plan(task=task, profile=profile, settings=settings, settings_path=settings_path, session_name=name,
+             worktree_name=task.id, branch=f"worktree-{task.id}",
+             worktree=repo.path / ".claude" / "worktrees" / task.id, lease_until=lease, argv=argv, prompt=prompt)
+    p.findings = check(ws, task)
+    return p
+
+
+def _launch(argv: list[str], cwd: Path) -> str:
+    exe = shutil.which(argv[0]) or argv[0]
+    out = subprocess.run([exe, *argv[1:]], cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    text = (out.stdout or "") + (out.stderr or "")
+    m = BACKGROUNDED.search(text)
+    if out.returncode != 0 or not m:
+        raise DispatchError(f"claude did not start a background session (exit {out.returncode}): {text.strip()[:600]}")
+    return m.group(1)
+
+
+def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
+             now: datetime | None = None) -> Plan:
+    p = plan(ws, task_id, now)
+    errors = [f for f in p.findings if f.level == "error"]
+    if errors:
+        raise DispatchError("cannot dispatch:\n" + "\n".join(f"  {f}" for f in errors))
+    if p.worktree.exists():
+        raise DispatchError(f"{p.worktree} already exists: a worktree with this task's name is in use")
+    rd = run_dir(ws, task_id)
+    rd.mkdir(parents=True, exist_ok=True)
+    for stale in ("AGENT_STOP", "STEER.md"):
+        (rd / stale).unlink(missing_ok=True)
+    p.settings_path.write_text(json.dumps(p.settings, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    stamp = _iso(now or datetime.now(timezone.utc))
+    task = p.task
+    task.meta.update(status="claimed", writer=p.session_name, lease_until=p.lease_until, branch=p.branch,
+                     worktree=p.worktree.as_posix(), updated=stamp)
+    write(task)
+    if commit and ops.is_git(ws):
+        ops.commit(ws, f"dispatch: claim {task_id}")
+    try:
+        session = launch(p.argv, ws.repos[task.repo].path)
+    except Exception:
+        task = parse(task.path)
+        for k in ("writer", "lease_until", "branch", "worktree"):
+            task.meta.pop(k, None)
+        task.meta.update(status="ready", updated=stamp)
+        write(task)
+        if commit and ops.is_git(ws):
+            ops.commit(ws, f"dispatch: {task_id} failed to start; back to ready")
+        raise
+    task = parse(task.path)
+    task.meta.update(status="working", session=session, updated=stamp)
+    write(task)
+    if commit and ops.is_git(ws):
+        ops.commit(ws, f"dispatch: {task_id} working in session {session}")
+    p.task = task
+    return p
+
+
+def steer(ws: Workspace, task_id: str, message: str) -> Path:
+    rd = run_dir(ws, task_id)
+    rd.mkdir(parents=True, exist_ok=True)
+    path = rd / "STEER.md"
+    prior = path.read_text(encoding="utf-8").rstrip() + "\n\n" if path.is_file() else ""
+    path.write_text(prior + message.strip() + "\n", encoding="utf-8", newline="\n")
+    return path
+
+
+def stop(ws: Workspace, task_id: str, reason: str) -> Path:
+    rd = run_dir(ws, task_id)
+    rd.mkdir(parents=True, exist_ok=True)
+    path = rd / "AGENT_STOP"
+    path.write_text(reason.strip() + "\n", encoding="utf-8", newline="\n")
+    return path

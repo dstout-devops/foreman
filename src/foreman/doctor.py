@@ -1,6 +1,9 @@
 """`foreman doctor`: is this machine and workspace ready for foreman?"""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import re
 import shutil
 import subprocess
@@ -57,7 +60,30 @@ def _run(*cmd: str) -> tuple[int, str]:
     return out.returncode, (out.stdout + out.stderr).strip()
 
 
-def run(ws: Workspace | None) -> list[Check]:
+def _norm(path) -> str:
+    return str(path).replace("\\", "/").rstrip("/").lower()
+
+
+def trusted_folders(claude_json: Path | None = None) -> set[str] | None:
+    """Folders Claude Code trusts (read only from ~/.claude.json; foreman never changes trust)."""
+    path = claude_json or Path.home() / ".claude.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {_norm(k) for k, v in data.get("projects", {}).items() if isinstance(v, dict)
+            and v.get("hasTrustDialogAccepted")}
+
+
+def trust_check(label: str, folder: Path, trusted: set[str] | None, why: str) -> Check:
+    if trusted is None:
+        return Check("warn", label, "could not read Claude Code's trusted folders (~/.claude.json)")
+    if _norm(folder) in trusted:
+        return Check("ok", label, f"{folder} is trusted")
+    return Check("warn", label, f"{folder} is not trusted: {why}. Open `claude` there once and accept the prompt")
+
+
+def run(ws: Workspace | None, claude_json: Path | None = None) -> list[Check]:
     checks: list[Check] = []
     py = sys.version_info
     checks.append(Check("ok" if py >= (3, 11) else "fail", "python", f"{py.major}.{py.minor}.{py.micro}"))
@@ -103,4 +129,10 @@ def run(ws: Workspace | None) -> list[Check]:
             checks.append(Check("ok", f"repo {name}", detail + src))
         if not repo.tiers.get("rules"):
             checks.append(Check("warn", f"repo {name}", "no tier rules: every change gets the unknown tier"))
+    trusted = trusted_folders(claude_json)
+    if ws.data.get("dispatch", {}).get("add_workspace_dir", True):
+        checks.append(trust_check("trust workspace", ws.root, trusted, "workers get it with --add-dir"))
+    for name, repo in sorted(ws.repos.items()):
+        if repo.path.is_dir():
+            checks.append(trust_check(f"trust {name}", repo.path, trusted, "background workers start there"))
     return checks

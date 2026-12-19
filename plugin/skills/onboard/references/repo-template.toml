@@ -1,0 +1,32 @@
+path = "C:/git/<repo>"
+remote = "https://github.com/<owner>/<repo>"
+default_branch = "main"
+max_writers = 1
+landing = "pr-owner-merges"
+# uses_resources = [{ resource = "<declared in workspace.toml>", globs = ["<paths that need it>"] }]
+
+escalate = [".github/**", "<build files>", "<dependency locks>", "<the check scripts>"]
+
+[tiers]
+unknown = "fast"
+rules = [
+  { glob = "docs/**", tier = "lint", why = "prose only" },
+  { glob = "*.md", tier = "lint" },
+  # { glob = "<protocol / schema / persistence paths>/**", tier = "seam" },
+  # { glob = "<source>/**", tier = "fast" },
+]
+
+[tiers.commands]
+lint = "<the repo's lint or doc check> {base}"
+fast = "<the repo's quick check>"
+seam = "<quick check> && <the slower suite for seams>"
+full = "<everything CI runs>"
+
+[full]
+command = "<everything CI runs>"
+checkout = "C:/git/<repo>-full"   # a dedicated checkout of the default branch, never a worker's
+every_merges = 5
+max_age_h = 24
+
+[permissions]
+deny_commands = ["<the full suite>", "<benchmarks>", "<end-to-end>"]

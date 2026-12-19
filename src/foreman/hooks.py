@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -111,24 +112,183 @@ def stop(payload: dict, root: Path) -> int:
     return 0
 
 
+# ---- worker hooks ------------------------------------------------------------------------------------------------
+# Not in the plugin's hooks.json: `foreman dispatch` writes them into each worker's settings file, so they exist only
+# in worker sessions (a PreToolUse hook in the plugin would start Python on every tool call of every session). The
+# workspace and task come as arguments, so nothing depends on how settings env reaches hook processes.
+
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+
+
+class WorkerCtx:
+    def __init__(self, workspace: str, task_id: str, hooks_on: str):
+        from .config import load
+        from .tasks import parse
+        self.ws = load(Path(workspace))
+        self.task_path = self.ws.ledger_path("tasks") / f"{task_id}.md"
+        self.task = parse(self.task_path)
+        self.run_dir = self.ws.root / ".foreman" / "run" / task_id
+        self.on = set(filter(None, hooks_on.split(",")))
+
+    def worktree(self, payload: dict) -> Path:
+        wt = self.task.meta.get("worktree")
+        return Path(wt) if wt else Path(payload.get("cwd") or ".")
+
+
+def _deny(reason: str) -> int:
+    _emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                  "permissionDecisionReason": reason}})
+    return 0
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return str(a).replace("\\", "/").lower() == str(b).replace("\\", "/").lower()
+
+
+def worker_pre_tool(payload: dict, ctx: WorkerCtx) -> int:
+    from . import globs
+    tool = payload.get("tool_name", "")
+    inp = payload.get("tool_input") or {}
+    target = inp.get("file_path") or inp.get("notebook_path")
+    on_task_file = bool(target) and _same_file(Path(target), ctx.task_path)
+
+    if "kill-switch" in ctx.on and (ctx.run_dir / "AGENT_STOP").is_file():
+        why = (ctx.run_dir / "AGENT_STOP").read_text(encoding="utf-8").strip()
+        return _deny(f"The coordinator has stopped this task ({why}). No more tools: end now with your Report as "
+                     "your final message (a line `REPORT`, then where you got to).")
+    if tool not in EDIT_TOOLS or not target:
+        return 0
+    if on_task_file:
+        return _deny("Your task file belongs to the coordinator. Your Report goes in your final message, after a "
+                     "line `REPORT`; the foreman Stop hook writes it into the task file.")
+    if "write-scope" not in ctx.on:
+        return 0
+    root = ctx.worktree(payload)
+    try:
+        rel = Path(target).resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return _deny(f"{target} is outside your worktree {root}; a worker writes only there")
+    if globs.match_any(ctx.task.writes, rel):
+        return 0
+    return _deny(f"{rel} is outside this task's `writes` ({', '.join(ctx.task.writes)}). If the task needs it, say "
+                 "so in your Report and stop, or ask the coordinator; do not work around this.")
+
+
+def worker_post_tool(payload: dict, ctx: WorkerCtx) -> int:
+    if "steer" not in ctx.on:
+        return 0
+    steer = ctx.run_dir / "STEER.md"
+    if not steer.is_file():
+        return 0
+    text = steer.read_text(encoding="utf-8").strip()
+    n = len(list(ctx.run_dir.glob("STEER-*.done"))) + 1
+    steer.replace(ctx.run_dir / f"STEER-{n}.done")
+    _emit({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                  "additionalContext": f"Steer from the foreman coordinator (follow it):\n{text}"}})
+    return 0
+
+
+PLACEHOLDER = "(Written by the worker"
+REPORT_MARK = re.compile(r"^\s*(?:#+\s*)?REPORT\b:?\s*$", re.M | re.I)
+
+
+def extract_report(message: str) -> str | None:
+    """The Report from a worker's final message: everything after its last line reading `REPORT`."""
+    marks = list(REPORT_MARK.finditer(message or ""))
+    if not marks:
+        return None
+    text = message[marks[-1].end():].strip()
+    return text or None
+
+
+def _save_report(ctx: WorkerCtx, text: str) -> None:
+    from .tasks import parse, set_section, write
+    task = parse(ctx.task_path)
+    set_section(task, "Report", text)
+    write(task)
+
+
+def worker_stop(payload: dict, ctx: WorkerCtx) -> int:
+    """Isolated worktree sessions cannot edit files outside their worktree, so the worker's Report arrives as its
+    final message and this hook (a separate process, outside that isolation) writes it into the task file."""
+    report = extract_report(payload.get("last_assistant_message") or "")
+    check = "report-check" in ctx.on
+    if report and ("`" in report or not check):
+        _save_report(ctx, report)
+        return 0
+    if payload.get("stop_hook_active") or not check:
+        if report:
+            _save_report(ctx, report)
+        else:
+            _save_report(ctx, "(The worker ended without a Report. Read its session: `claude logs "
+                         f"{ctx.task.meta.get('session') or ctx.task.meta.get('writer', '?')}`.)")
+        return 0
+    if not report:
+        return _block("Before stopping, end with your Report as your final message: a line reading `REPORT`, then "
+                      "branch and commits; the exact check commands you ran (in backticks) and their results; "
+                      "decisions; discoveries for sibling tasks; questions for the owner. The foreman hook files it.")
+    return _block("Your Report gives no evidence: name the exact check commands you ran, in backticks, and their "
+                  "results (or say why none ran). Then end again with `REPORT` and the full Report.")
+
+
+def _block(reason: str) -> int:
+    _emit({"decision": "block", "reason": reason})
+    return 0
+
+
+WORKER_HANDLERS = {"worker-pre-tool": worker_pre_tool, "worker-post-tool": worker_post_tool,
+                   "worker-stop": worker_stop}
+
+
+def worker_hooks(python: str, workspace: Path, task_id: str, hooks_on: list[str]) -> dict:
+    """The `hooks` block of a worker's settings file."""
+    def cmd(event: str) -> dict:
+        return {"type": "command", "command": python, "timeout": 20,
+                "args": ["-m", "foreman.hooks", event, str(workspace), task_id, ",".join(hooks_on)]}
+    out: dict = {"PreToolUse": [{"matcher": "*", "hooks": [cmd("worker-pre-tool")]}]}
+    if "steer" in hooks_on:
+        out["PostToolUse"] = [{"matcher": "*", "hooks": [cmd("worker-post-tool")]}]
+    if "report-check" in hooks_on:
+        out["Stop"] = [{"hooks": [cmd("worker-stop")]}]
+    if not ({"kill-switch", "write-scope"} & set(hooks_on)):
+        # The task-file guard still needs PreToolUse, but only on edits.
+        out["PreToolUse"][0]["matcher"] = "|".join(EDIT_TOOLS)
+    return out
+
+
 HANDLERS = {"session-start": session_start, "pre-compact": pre_compact, "stop": stop}
 
 
 def main(argv: list[str] | None = None, stdin=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or argv[0] not in HANDLERS:
-        print(f"usage: run.py {{{','.join(HANDLERS)}}}", file=sys.stderr)
+    events = {**HANDLERS, **WORKER_HANDLERS}
+    if not argv or argv[0] not in events:
+        print(f"usage: hooks {{{','.join(events)}}} [workspace task hooks]", file=sys.stderr)
         return 1
     raw = (stdin or sys.stdin).read()
     try:
         payload = json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError:
         payload = {}
-    root = _workspace_for(payload)
-    if root is None:
-        return 0
+    event = argv[0]
     try:
-        return HANDLERS[argv[0]](payload, root)
+        if event in WORKER_HANDLERS:
+            if len(argv) < 3:
+                print("worker hooks take: <workspace> <task> [hooks]", file=sys.stderr)
+                return 1
+            ctx = WorkerCtx(argv[1], argv[2], argv[3] if len(argv) > 3 else "")
+            return WORKER_HANDLERS[event](payload, ctx)
+        root = _workspace_for(payload)
+        if root is None:
+            return 0
+        return HANDLERS[event](payload, root)
     except Exception as e:  # a broken hook must never wedge a session: report and let it go on
-        print(f"foreman hook {argv[0]} failed: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"foreman hook {event} failed: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -114,3 +114,15 @@ def test_spec_allows():
     assert not spec_allows(">=0.1,<0.2", "0.2.0")
     assert spec_allows("==1.2", "1.2.0")
     assert not spec_allows("~1.2", "1.2.0")
+
+
+def test_doctor_reports_trust_without_changing_it(workspace, tmp_path):
+    from foreman import doctor
+    cj = tmp_path / "claude.json"
+    root = str(workspace.root).replace("\\", "/")
+    cj.write_text(json.dumps({"projects": {root.upper(): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
+    before = cj.read_text(encoding="utf-8")
+    checks = {c.name: c for c in doctor.run(workspace.load(), claude_json=cj)}
+    assert checks["trust workspace"].status == "ok"
+    assert checks["trust app"].status == "warn" and "not trusted" in checks["trust app"].detail
+    assert cj.read_text(encoding="utf-8") == before

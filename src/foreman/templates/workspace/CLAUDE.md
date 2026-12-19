@@ -36,6 +36,10 @@ injected by the plugin's SessionStart hook). Keep it that way: write state down 
 | Commit the workspace (board regenerated, lint must pass) | `foreman commit -m "..."` |
 | Hand off and start fresh | `/foreman:rotate` (ends with `foreman rotate`, then `/clear`) |
 | What has gone stale? | `foreman garden` (`/foreman:garden`) |
+| Start a worker | `/foreman:dispatch`, or `foreman dispatch <id>` (`--dry-run` first) |
+| Redirect or stop a worker | `foreman steer <id> "..."` / `foreman stop <id> --reason "..."` |
+| Land a worker's branch | `/foreman:land`: `foreman land check`, the reviewer and evidence-checker agents, `land open`, `land done` |
+| Add a repo | `/foreman:onboard` |
 | Health check | `foreman doctor` |
 
 ## Session rhythm

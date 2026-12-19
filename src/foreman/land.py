@@ -1,0 +1,194 @@
+"""Landing a worker's branch: check it, open the PR, and close the task once it is merged.
+
+foreman never merges. `check` is mechanical (branch, scope, tier, conflicts, report evidence); the judgement (the
+reviewer and evidence-checker agents) happens between `check` and `open` in /foreman:land. `done` tells every other
+in-flight task in the repo what landed, in its file and, if its worker is live, as a steer.
+"""
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from . import dispatch, globs, ops, tier
+from .config import Repo, Workspace
+from .hooks import PLACEHOLDER
+from .ledger import Finding
+from .tasks import IN_FLIGHT, Task, parse, split_sections, write
+
+TIER_RANK = tier.RANK
+
+
+class LandError(Exception):
+    pass
+
+
+@dataclass
+class Check:
+    task: Task
+    base: str
+    paths: list[str] = field(default_factory=list)
+    tier: tier.Result | None = None
+    findings: list[Finding] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not any(f.level == "error" for f in self.findings)
+
+
+def _git(repo: Repo, *args: str, check: bool = False) -> subprocess.CompletedProcess:
+    out = subprocess.run(["git", "-C", str(repo.path), *args], capture_output=True, text=True, encoding="utf-8")
+    if check and out.returncode != 0:
+        raise LandError(f"git {' '.join(args)}: {out.stderr.strip()}")
+    return out
+
+
+def _has_remote(repo: Repo) -> bool:
+    return not repo.data.get("local_only") and bool(_git(repo, "remote").stdout.strip())
+
+
+def base_ref(repo: Repo, fetch: bool = True) -> str:
+    if _has_remote(repo):
+        if fetch:
+            _git(repo, "fetch", "-q", "origin", repo.default_branch)
+        if _git(repo, "rev-parse", "--verify", "-q", f"origin/{repo.default_branch}").returncode == 0:
+            return f"origin/{repo.default_branch}"
+    return repo.default_branch
+
+
+def _load(ws: Workspace, task_id: str) -> Task:
+    path = ws.ledger_path("tasks") / f"{task_id}.md"
+    if not path.is_file():
+        raise LandError(f"no task {task_id!r}")
+    return parse(path)
+
+
+def check(ws: Workspace, task_id: str, fetch: bool = True) -> Check:
+    task = _load(ws, task_id)
+    repo = ws.repos.get(task.repo)
+    if repo is None:
+        raise LandError(f"unknown repo {task.repo!r}")
+    c = Check(task=task, base=base_ref(repo, fetch))
+    add = lambda level, msg: c.findings.append(Finding(level, task.id, msg))  # noqa: E731
+    if task.status not in ("working", "review", "landing"):
+        add("error", f"status is {task.status!r}: land checks working, review or landing tasks")
+    branch = task.meta.get("branch")
+    if not branch or _git(repo, "rev-parse", "--verify", "-q", branch).returncode != 0:
+        add("error", f"branch {branch!r} does not exist in {repo.path}")
+        return c
+    ahead = _git(repo, "rev-list", "--count", f"{c.base}..{branch}").stdout.strip()
+    if ahead in ("", "0"):
+        add("error", f"{branch} has no commits beyond {c.base}")
+    c.paths, _, _ = tier.changed_paths(repo, f"{c.base}...{branch}")
+    outside = [p for p in c.paths if not globs.match_any(task.writes, p)]
+    for p in outside[:20]:
+        add("error", f"changed {p}, outside writes ({', '.join(task.writes)})")
+    c.tier = tier.classify(repo, c.paths, c.base, branch)
+    want = task.meta.get("tier")
+    if want and TIER_RANK[c.tier.tier] > TIER_RANK[want]:
+        add("warn", f"the change needs tier {c.tier.tier!r}, above the planned {want!r}")
+    if c.tier.tier == "full":
+        add("warn", "tier full before merge (an escalation path changed): run it, it is not batched")
+    for w in c.tier.warnings:
+        add("warn", w)
+    merge = _git(repo, "merge-tree", "--write-tree", "--name-only", c.base, branch)
+    if merge.returncode == 1:
+        files = [line for line in merge.stdout.splitlines()[1:] if line and not line.startswith("Auto-merging")]
+        add("error", f"conflicts with {c.base}: {', '.join(files[:10]) or 'see git merge-tree'}; rebase the branch")
+    elif merge.returncode not in (0, 1):
+        add("warn", f"could not test for conflicts: {merge.stderr.strip()[:200]}")
+    report = task.sections.get("Report", "").strip()
+    if not report or report.startswith(PLACEHOLDER):
+        add("error", "the Report section is empty")
+    elif "`" not in report:
+        add("warn", "the Report names no check command: ask for evidence before trusting it")
+    return c
+
+
+def mark_review(ws: Workspace, task_id: str) -> Task:
+    task = _load(ws, task_id)
+    if task.status == "working":
+        task, _ = ops.set_task(ws, task_id, "review")
+    return task
+
+
+def open_pr(ws: Workspace, task_id: str, body: str | None = None, runner=subprocess.run) -> str:
+    """Push the branch and open a PR (landing modes pr and pr-owner-merges). Returns the PR URL."""
+    task = _load(ws, task_id)
+    repo = ws.repos[task.repo]
+    mode = repo.data.get("landing") or ws.data.get("landing", "pr-owner-merges")
+    if mode == "local-merge" or not _has_remote(repo):
+        raise LandError(f"{task.repo} lands by local merge (mode {mode!r}, remote: {_has_remote(repo)}): the owner "
+                        f"merges {task.meta.get('branch')} into {repo.default_branch}; then `foreman land done`")
+    if task.status not in ("review", "landing"):
+        raise LandError(f"status is {task.status!r}: run `foreman land check {task_id}` and review it first")
+    c = check(ws, task_id)
+    if not c.ok:
+        raise LandError("land check fails:\n" + "\n".join(f"  {f}" for f in c.findings if f.level == "error"))
+    branch = task.meta["branch"]
+    push = runner(["git", "-C", str(repo.path), "push", "-u", "origin", branch], capture_output=True, text=True)
+    if push.returncode != 0:
+        raise LandError(f"push failed: {push.stderr.strip()[:400]}")
+    body = body or (f"foreman task `{task.id}`: {task.meta.get('title', '')}\n\n## Report\n\n"
+                    f"{task.sections.get('Report', '').strip()}\n\nTier: {c.tier.tier}"
+                    + (f" (`{c.tier.command}`)" if c.tier.command else ""))
+    pr = runner(["gh", "pr", "create", "--head", branch, "--base", repo.default_branch,
+                 "--title", task.meta.get("title", task.id), "--body", body],
+                cwd=repo.path, capture_output=True, text=True)
+    if pr.returncode != 0:
+        raise LandError(f"gh pr create failed: {pr.stderr.strip()[:400]}")
+    url = pr.stdout.strip().splitlines()[-1]
+    ops.set_task(ws, task_id, "landing", {"pr": url})
+    return url
+
+
+def is_merged(ws: Workspace, task: Task, runner=subprocess.run) -> bool:
+    repo = ws.repos[task.repo]
+    if task.meta.get("pr") and _has_remote(repo):
+        out = runner(["gh", "pr", "view", task.meta["pr"], "--json", "state", "-q", ".state"],
+                     cwd=repo.path, capture_output=True, text=True)
+        if out.returncode == 0:
+            return out.stdout.strip() == "MERGED"
+    base = base_ref(repo)
+    branch = task.meta.get("branch", "")
+    return _git(repo, "merge-base", "--is-ancestor", branch, base).returncode == 0
+
+
+def _append_section(task: Task, section: str, line: str) -> None:
+    body = task.body.replace("\r\n", "\n")
+    head = f"\n## {section}"
+    if head not in body:
+        body = body.rstrip("\n") + f"\n{head}\n"
+    start = body.index(head) + len(head)
+    nxt = body.find("\n## ", start)
+    end = len(body) if nxt < 0 else nxt
+    chunk = body[start:end].rstrip("\n")
+    chunk = "\n".join(x for x in chunk.split("\n") if not x.startswith("(Written by landing"))
+    task.body = body[:start] + chunk.rstrip("\n") + f"\n{line}\n" + body[end:]
+    task.sections = split_sections(task.body)
+
+
+def done(ws: Workspace, task_id: str, force: bool = False, runner=subprocess.run) -> list[str]:
+    """Close a merged task and tell its in-flight siblings. Returns the ids told."""
+    task = _load(ws, task_id)
+    if task.status != "landing" and not force:
+        raise LandError(f"status is {task.status!r}: open the PR first (or --force)")
+    if not force and not is_merged(ws, task, runner):
+        raise LandError(f"{task.meta.get('branch')} is not merged into {ws.repos[task.repo].default_branch} yet")
+    ops.set_task(ws, task_id, "done", force=force)
+    task = _load(ws, task_id)
+    repo = ws.repos[task.repo]
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    note = (f"- {stamp} `{task.id}` landed: {task.meta.get('title', '')} (writes {', '.join(task.writes)}). "
+            f"Rebase on {repo.default_branch} and re-check anything you share with it.")
+    told = []
+    for path in sorted(ws.ledger_path("tasks").glob("*.md")):
+        other = parse(path)
+        if other.id == task.id or other.repo != task.repo or other.status not in IN_FLIGHT:
+            continue
+        _append_section(other, "Landed meanwhile", note)
+        write(other)
+        if other.status in ("claimed", "working"):
+            dispatch.steer(ws, other.id, f"Landed meanwhile in {task.repo}: {note[2:]}")
+        told.append(other.id)
+    return told

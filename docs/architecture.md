@@ -64,13 +64,54 @@ claimed needs `writer` and `writes`, working also `branch`, review and landing `
 `--force` overrides. `foreman lint` and the Stop hook compare each task with its committed version and warn on a
 move the table refuses (a hand edit).
 
+## Workers
+`foreman dispatch <id>`:
+1. Refuses unless the task is `ready` with `writes`, its dependencies are done, and claiming it keeps the repo's
+   `max_writers`, its resources and the no-overlapping-writes rule.
+2. Writes `.foreman/run/<id>/settings.json`: merged permissions, env (`FOREMAN_ROLE=worker`, workspace, repo,
+   profile, task), and the profile's worker hooks.
+3. Claims the task (`claimed`, writer `foreman-<id>`, lease, branch `worktree-<id>`, worktree path), commits, then
+   runs `claude --bg --name foreman-<id> --worktree <id> --settings <file> --add-dir <workspace> "<prompt>"` from the
+   repo's main checkout, and records the session id (`working`). A launch failure puts the task back to `ready`.
+
+Measured on Windows (Claude Code 2.1.334), and why it is built this way:
+- A background session refuses an untrusted folder, and trust does not carry into a worktree folder made by hand.
+  Started from the trusted main checkout with `--worktree`, Claude makes the worktree itself and the session runs.
+- `--add-dir` also needs a trusted folder (the workspace is trusted when the owner opens a coordinator there).
+  `foreman doctor` reports trust for the workspace and every repo; it never changes it.
+- A `--worktree` session is isolated: it cannot edit files outside its worktree, `--add-dir` folders included. So a
+  worker never edits its task file. It ends with its Report as its final message (after a line `REPORT`), and the
+  worker Stop hook, a separate process outside that isolation, files it into the task's `## Report`.
+- `env` from `--settings` reaches the session's tools. Hooks get the workspace and task as arguments instead, so
+  nothing depends on hook environments.
+
+Worker hooks live in the worker's settings, not the plugin, so other sessions never pay for a PreToolUse hook:
+
+| Hook | Event | Does |
+|---|---|---|
+| write-scope | PreToolUse (Edit, Write, MultiEdit, NotebookEdit) | refuses paths outside the worktree or the task's `writes`; always refuses the task file |
+| kill-switch | PreToolUse (every tool) | after `foreman stop`, refuses every tool: the worker reports and ends |
+| steer | PostToolUse | delivers `foreman steer` text once, as context after the next tool call |
+| report-check | Stop | files the final message's Report; blocks once if there is none or it names no command in backticks |
+
+Shell commands can still write anywhere in the worktree; `land check` catches that afterwards (paths changed
+outside `writes` fail it).
+
+`foreman land check <id>`: the branch exists and has commits; every changed path is in `writes`; the change's tier
+(a higher one than planned, or `full` from an escalation path, warns); no conflict with the default branch (`git
+merge-tree`); the Report is there and names a command. `land open` pushes and opens a PR (modes `pr`,
+`pr-owner-merges`); `local-merge` repos are merged by the owner. `land done` needs the PR merged (or the branch an
+ancestor of the default branch), marks the task done, appends a line to `## Landed meanwhile` of every other
+in-flight task in the repo, and steers their live workers.
+
 ## Phases
 1. Engine skeleton: CLI (`init`, `doctor`, `lint`, `board`, `brief`, `tier`, `explain`, `task new`), schemas,
    templates, plugin manifest, tests. **Done in 0.1.0.**
 2. Coordinator loop: SessionStart / PreCompact / Stop hooks; `/foreman:plan`, `/foreman:rotate`, `/foreman:garden`;
    `task set` (checked transitions), `plan`, `decision`, `commit`, `rotate`, `garden`. **Done in 0.1.1.**
-3. Workers: dispatch (settings rendering, claim, lease), worker hooks (write-scope, steer, kill-switch,
-   report-check), `/foreman:dispatch`, `/foreman:land`, `/foreman:onboard`, reviewer and evidence-checker agents.
+3. Workers: `dispatch` (checks, settings, claim, lease, background launch), worker hooks (write-scope, steer,
+   kill-switch, report-check), `steer`, `stop`, `land check|open|done`, `/foreman:dispatch`, `/foreman:land`,
+   `/foreman:onboard`, the reviewer and evidence-checker agents, trust checks in `doctor`. **Done in 0.1.2.**
 4. Reconciler and full runner.
 5. Onboard the first workspace.
 6. Pilot, measured.
