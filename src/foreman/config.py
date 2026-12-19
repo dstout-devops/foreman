@@ -17,6 +17,7 @@ LEDGER_DEFAULTS = {
     "decisions": "decisions",
     "handoff": "handoff/LATEST.md",
     "constraints": "CONSTRAINTS.md",
+    "runs": "runs",
 }
 OVERRIDE_FILE = ".foreman/repo.toml"
 OVERRIDE_KEYS = ("tiers", "escalate", "full")

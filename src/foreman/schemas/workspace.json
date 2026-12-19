@@ -50,6 +50,9 @@
         },
         "constraints": {
           "type": "string"
+        },
+        "runs": {
+          "type": "string"
         }
       }
     },
@@ -116,6 +119,26 @@
         },
         "claude": {
           "type": "string"
+        }
+      }
+    },
+    "reconcile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto_dispatch": {
+          "type": "boolean"
+        },
+        "interval_s": {
+          "type": "integer",
+          "minimum": 10
+        },
+        "run_full": {
+          "type": "boolean"
+        },
+        "shared_failure_min": {
+          "type": "integer",
+          "minimum": 2
         }
       }
     }

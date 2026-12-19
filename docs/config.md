@@ -18,10 +18,11 @@ typo never silently does nothing. Paths in TOML may use forward slashes on Windo
 | `[brief]` | `max_chars` (int ≥500) | 8000 | cap on `foreman brief` |
 | `[resources.<name>]` | `capacity` (int ≥1), `description` | | an exclusive resource: at most `capacity` writing tasks may use it |
 | `[permissions]` | see Permissions | | added to every worker |
+| `[reconcile]` | `auto_dispatch` (bool, false), `run_full` (bool, false), `interval_s` (int ≥10, 60), `shared_failure_min` (int ≥2, 3) | | what `reconcile tick` may start on its own, how often `watch` ticks, when a repeated error raises a task |
 | `[dispatch]` | `lease_hours` (int, 8), `add_workspace_dir` (bool, true), `plugin_dir`, `claude` (strings) | | worker launch: lease length; give workers the workspace with `--add-dir`; a `--plugin-dir` for workers; the `claude` executable |
 
 `[ledger]` keys and defaults: `tasks = "board/tasks"`, `board = "board/BOARD.md"`, `plans = "plans"`,
-`decisions = "decisions"`, `handoff = "handoff/LATEST.md"`, `constraints = "CONSTRAINTS.md"`.
+`decisions = "decisions"`, `handoff = "handoff/LATEST.md"`, `constraints = "CONSTRAINTS.md"`, `runs = "runs"` (full-tier results).
 
 ## repos/&lt;name&gt;.toml
 The file name is the repo's name in tasks.

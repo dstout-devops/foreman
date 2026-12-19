@@ -40,6 +40,8 @@ injected by the plugin's SessionStart hook). Keep it that way: write state down 
 | Redirect or stop a worker | `foreman steer <id> "..."` / `foreman stop <id> --reason "..."` |
 | Land a worker's branch | `/foreman:land`: `foreman land check`, the reviewer and evidence-checker agents, `land open`, `land done` |
 | Add a repo | `/foreman:onboard` |
+| Bookkeeping against live workers | `foreman reconcile tick` (`watch` to keep it running) |
+| Full tier after merge | `foreman full <repo>` (`--due` to ask; red raises a bisected task) |
 | Health check | `foreman doctor` |
 
 ## Session rhythm

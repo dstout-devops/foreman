@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from importlib.resources import files
 from pathlib import Path
 
-from . import __version__, brief, dispatch, doctor, garden, land, ledger, ops, perms, tier
+from . import __version__, brief, dispatch, doctor, full, garden, land, ledger, ops, perms, reconcile, tier
 from .config import ConfigError, Workspace, find_root, load
 from .tasks import Task, TaskFormatError, parse, parse_text, write
 from .workspace_init import init
@@ -330,6 +330,51 @@ def cmd_land(args) -> int:
     return 0
 
 
+def cmd_reconcile(args) -> int:
+    if args.reconcile_command == "watch":
+        ws = _workspace(args)
+        stop_file = ws.root / ".foreman" / "run" / "RECONCILE_STOP"
+        interval = args.interval or ws.data.get("reconcile", {}).get("interval_s", 60)
+        print(f"reconciling {ws.root} every {interval}s; stop with Ctrl-C or by creating {stop_file}")
+        try:
+            reconcile.watch(lambda: _workspace(args), interval, stop_file)
+        except KeyboardInterrupt:
+            pass
+        return 0
+    ws = _workspace(args)
+    agents = json.loads(Path(args.agents).read_text(encoding="utf-8")) if args.agents else None
+    t = reconcile.tick(ws, agents=agents, dispatch_ready=True if args.dispatch else None,
+                       run_full=True if args.run_full else None, commit=not args.no_commit)
+    if args.json:
+        print(json.dumps({"actions": t.actions, "notes": t.notes, "committed": t.committed}, indent=2))
+        return 0
+    for line in t.actions:
+        print(line)
+    for line in t.notes:
+        print(f"note: {line}")
+    if not t.actions and not t.notes:
+        print("nothing to do")
+    if t.committed:
+        print(f"committed {t.committed}")
+    return 0
+
+
+def cmd_full(args) -> int:
+    ws = _workspace(args)
+    if args.due:
+        why = full.due(ws, args.repo)
+        print(f"{args.repo}: due ({why})" if why else f"{args.repo}: not due")
+        return 0
+    r = full.run(ws, args.repo, ref=args.ref, create=args.create, do_bisect=not args.no_bisect,
+                 commit=not args.no_commit)
+    print(f"{r.repo} {r.sha[:10]}: {'green' if r.green else 'RED'} in {r.seconds:.0f}s; log {r.log}")
+    if r.culprit:
+        print(f"  first bad commit: {r.culprit}")
+    if r.task:
+        print(f"  raised task {r.task}")
+    return 0 if r.green else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="foreman", description=__doc__)
     p.add_argument("--version", action="version", version=f"foreman {__version__}")
@@ -460,6 +505,28 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("id")
     t.add_argument("--force", action="store_true")
     t.set_defaults(func=cmd_land)
+
+    s = sub.add_parser("reconcile", help="bookkeeping between the ledger and live worker sessions")
+    rsub = s.add_subparsers(dest="reconcile_command", required=True)
+    t = rsub.add_parser("tick", help="one pass: leases, finished or stuck workers, shared failures, board, commit")
+    t.add_argument("--dispatch", action="store_true", help="also start ready tasks that fit (else [reconcile] auto_dispatch)")
+    t.add_argument("--run-full", action="store_true", dest="run_full", help="also run due full tiers")
+    t.add_argument("--agents", help="read sessions from this JSON file instead of `claude agents --json --all`")
+    t.add_argument("--no-commit", action="store_true", dest="no_commit")
+    t.add_argument("--json", action="store_true")
+    t.set_defaults(func=cmd_reconcile)
+    t = rsub.add_parser("watch", help="tick every [reconcile] interval_s seconds")
+    t.add_argument("--interval", type=int)
+    t.set_defaults(func=cmd_reconcile)
+
+    s = sub.add_parser("full", help="run a repo's full tier in its dedicated checkout; red raises a task")
+    s.add_argument("repo")
+    s.add_argument("--ref", help="test this ref (e.g. a branch before merge) instead of the default branch")
+    s.add_argument("--create", action="store_true", help="add the [full] checkout as a worktree if missing")
+    s.add_argument("--no-bisect", action="store_true", dest="no_bisect")
+    s.add_argument("--no-commit", action="store_true", dest="no_commit")
+    s.add_argument("--due", action="store_true", help="only say whether a run is due")
+    s.set_defaults(func=cmd_full)
     return p
 
 
@@ -472,7 +539,7 @@ def main(argv: list[str] | None = None) -> int:
         for p in e.problems:
             print(f"  {p}", file=sys.stderr)
         return 2
-    except (UsageError, ops.OpError, dispatch.DispatchError, land.LandError, FileExistsError, TaskFormatError, RuntimeError) as e:
+    except (UsageError, ops.OpError, dispatch.DispatchError, land.LandError, full.FullError, FileExistsError, TaskFormatError, RuntimeError) as e:
         print(f"foreman: {e}", file=sys.stderr)
         return 2
 

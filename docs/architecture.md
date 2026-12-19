@@ -104,6 +104,33 @@ merge-tree`); the Report is there and names a command. `land open` pushes and op
 ancestor of the default branch), marks the task done, appends a line to `## Landed meanwhile` of every other
 in-flight task in the repo, and steers their live workers.
 
+## The reconciler
+`foreman reconcile tick` reads the ledger and `claude agents --json --all` and does only bookkeeping:
+
+| Worker session | Task becomes |
+|---|---|
+| running (`status` busy, `state` working) | lease renewed once under half is left; `working` again if the reconciler had blocked it |
+| `state` done, Report filed | `review` (land it) |
+| `state` done, no Report | `blocked` (`worker: ... ended without a Report`) |
+| `state` blocked (waiting for input) | `blocked` (`worker: ... claude attach <name>`; with the `[sdk]` extra, its last words) |
+| failed, stopped | `blocked` |
+| gone, lease expired | `blocked`; a claim that never launched goes back to `ready` |
+
+Blocks the reconciler sets start `worker:`; it never clears an owner's or coordinator's block. Three tasks (or
+`[reconcile] shared_failure_min`) whose Reports share an error line, after paths and numbers are normalised, raise
+one draft `shared-failure-<hash>` task. With `--dispatch` (or `auto_dispatch`) it starts ready tasks that pass every
+dispatch check; with `--run-full` (or `run_full`) it runs due full tiers; otherwise it says what is due. Then it
+regenerates the board and commits the ledger. `watch` ticks every `interval_s` until Ctrl-C or
+`.foreman/run/RECONCILE_STOP` exists; run it in a terminal, or a tick from the OS scheduler.
+
+## The full tier
+`foreman full <repo>` checks out the default branch (from origin when there is a remote) in the repo's `[full]
+checkout`, a clean checkout of foreman's own (`--create` adds it as a worktree), runs `[full] command`, and writes
+`runs/<repo>.toml` (last run and last green, committed with the ledger) and a log under `.foreman/run/full/`. It is
+due after `every_merges` first-parent commits or `max_age_h` with new commits. A red run bisects last-green..red
+with `git bisect run` in that checkout and raises a draft `full-red-<repo>-<sha>` task naming the first bad commit.
+`--ref <branch>` runs it on a branch before merge (for escalated changes) without touching `runs/`.
+
 ## Phases
 1. Engine skeleton: CLI (`init`, `doctor`, `lint`, `board`, `brief`, `tier`, `explain`, `task new`), schemas,
    templates, plugin manifest, tests. **Done in 0.1.0.**
@@ -112,6 +139,7 @@ in-flight task in the repo, and steers their live workers.
 3. Workers: `dispatch` (checks, settings, claim, lease, background launch), worker hooks (write-scope, steer,
    kill-switch, report-check), `steer`, `stop`, `land check|open|done`, `/foreman:dispatch`, `/foreman:land`,
    `/foreman:onboard`, the reviewer and evidence-checker agents, trust checks in `doctor`. **Done in 0.1.2.**
-4. Reconciler and full runner.
+4. Reconciler and full runner: `reconcile tick|watch`, `full <repo>` (record, bisect, red task), `runs/` in the
+   ledger. **Done in 0.1.3.**
 5. Onboard the first workspace.
 6. Pilot, measured.

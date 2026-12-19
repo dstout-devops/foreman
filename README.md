@@ -29,7 +29,7 @@ foreman doctor
 foreman lint
 ```
 
-## Commands (0.1.2)
+## Commands (0.1.3)
 | Command | Does |
 |---|---|
 | `foreman init <path>` | create a workspace from the templates |
@@ -48,6 +48,8 @@ foreman lint
 | `foreman garden` | report stale tasks, expired leases, orphan worktrees, finished plans; changes nothing |
 | `foreman dispatch <id>` | claim a ready task and start a background worker in its own worktree (`--dry-run` shows the command and any refusal) |
 | `foreman steer <id> "..."` / `foreman stop <id>` | tell a running worker something / stop it (it may only report) |
+| `foreman reconcile tick\|watch` | bookkeeping against live sessions: leases, finished or stuck workers, shared failures, due full runs, board, commit (`--dispatch`, `--run-full` to act) |
+| `foreman full <repo>` | run the full tier in its dedicated checkout; record it in `runs/`; a red run bisects and raises a task (`--due`, `--ref`, `--create`) |
 | `foreman land check\|open\|done <id>` | check a worker's branch (scope, tier, conflicts, evidence); push and open its PR; close it once merged and tell sibling tasks |
 
 Plugin (`/foreman:plan`, `dispatch`, `land`, `rotate`, `garden`, `onboard`; agents `reviewer` and `evidence-checker`; coordinator hooks): in a session whose directory is inside a
@@ -55,7 +57,7 @@ workspace, the brief is injected at start, resume, `/clear` and after compaction
 workspace has uncommitted changes; each turn ends with the board regenerated and the ledger lint-clean. Outside a
 workspace the hooks do nothing. The hooks run `python`, which must be the Python foreman is installed in.
 
-The reconciler and the full-tier runner arrive in phase 4 ([architecture](docs/architecture.md#phases)).
+Next: onboard the first workspace, then a measured pilot ([architecture](docs/architecture.md#phases)).
 
 ## Develop
 ```

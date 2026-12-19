@@ -22,5 +22,6 @@ description: Review and land a foreman worker's branch - mechanical checks, a cl
    - `local-merge`: tell the owner the branch to merge; foreman does not merge.
 6. **Once merged**: `foreman land done <id>`. It marks the task done and appends a note to every other in-flight
    task in the repo (`## Landed meanwhile`), steering live workers to rebase. Then `foreman commit`.
-7. The tier `full` for that repo runs after merge, per its `[full]` policy (phase 4's runner); a red full run
-   becomes a bisect task.
+7. The repo's full tier runs after merge, per its `[full]` policy: `foreman full <repo> --due`, then
+   `foreman full <repo>`. A red run bisects and raises a draft task. An escalated change runs it before merge:
+   `foreman full <repo> --ref <branch>`.
