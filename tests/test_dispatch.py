@@ -97,3 +97,16 @@ def test_steer_and_stop_files(workspace):
     dispatch.steer(ws, "a", "and rerun")
     assert p.read_text(encoding="utf-8") == "rebase first\n\nand rerun\n"
     assert dispatch.stop(ws, "a", "owner said stop").read_text(encoding="utf-8") == "owner said stop\n"
+
+
+def test_dispatch_refuses_an_existing_branch(workspace):
+    from tests.conftest import git
+    ready(workspace)
+    git(workspace.repo_path, "branch", "worktree-a")
+    with pytest.raises(dispatch.DispatchError, match="branch worktree-a already exists"):
+        dispatch.dispatch(workspace.load(), "a", launch=lambda a, c: "x", commit=False)
+
+
+def test_settings_pin_the_worktree_base(workspace):
+    ready(workspace)
+    assert dispatch.plan(workspace.load(), "a").settings["worktree"] == {"baseRef": "fresh"}

@@ -110,6 +110,9 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None) -> Plan:
     settings = perms.worker_settings(ws, task.repo, profile, task.id)
     settings["env"]["FOREMAN_RUN_DIR"] = str(run_dir(ws, task.id))
     settings["hooks"] = hooks.worker_hooks(sys.executable, ws.root, task.id, prof.get("hooks", []))
+    # Branch from the remote default branch whatever the owner's own setting is (Claude Code's default, "fresh");
+    # repos with no remote fall back to the main checkout's HEAD.
+    settings["worktree"] = {"baseRef": "fresh"}
     cfg = ws.data.get("dispatch", {})
     now = now or datetime.now(timezone.utc)
     lease = _iso(now + timedelta(hours=cfg.get("lease_hours", DEFAULT_LEASE_H)))
@@ -167,6 +170,13 @@ def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
         raise DispatchError("cannot dispatch:\n" + "\n".join(f"  {f}" for f in errors))
     if p.worktree.exists():
         raise DispatchError(f"{p.worktree} already exists: a worktree with this task's name is in use")
+    repo_path = ws.repos[p.task.repo].path
+    exists = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "--verify", "-q", f"refs/heads/{p.branch}"],
+                            capture_output=True, text=True)
+    if exists.returncode == 0:
+        # Claude Code reuses the name and overwrites worktree-<name> without checking for unmerged commits.
+        raise DispatchError(f"branch {p.branch} already exists in {repo_path}: land or remove it first, or give "
+                            "the task a new id")
     rd = run_dir(ws, task_id)
     rd.mkdir(parents=True, exist_ok=True)
     for stale in ("AGENT_STOP", "STEER.md"):

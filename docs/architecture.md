@@ -82,6 +82,9 @@ Measured on Windows (Claude Code 2.1.334), and why it is built this way:
 - A `--worktree` session is isolated: it cannot edit files outside its worktree, `--add-dir` folders included. So a
   worker never edits its task file. It ends with its Report as its final message (after a line `REPORT`), and the
   worker Stop hook, a separate process outside that isolation, files it into the task's `## Report`.
+- New worktrees branch from the remote default branch (`worktree.baseRef = "fresh"`, pinned in every worker's
+  settings), or the main checkout's HEAD when there is no remote. Reusing a name overwrites `worktree-<name>`
+  without checking for unmerged commits, so dispatch refuses when that branch exists.
 - `env` from `--settings` reaches the session's tools. Hooks get the workspace and task as arguments instead, so
   nothing depends on hook environments.
 
