@@ -95,3 +95,17 @@ def workspace(tmp_path, make_repo):
             return p
 
     return Handle()
+
+
+@pytest.fixture
+def git_ws(workspace):
+    """The workspace as a git repo with everything committed."""
+    root = workspace.root
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "test@example.com")
+    git(root, "config", "user.name", "test")
+    git(root, "config", "commit.gpgsign", "false")
+    git(root, "config", "core.autocrlf", "false")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "init")
+    return workspace

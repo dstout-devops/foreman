@@ -8,7 +8,7 @@ from pathlib import Path
 from . import __version__
 
 # Template files whose names cannot ship as-is in a package (dotfiles, empty-folder markers).
-RENAMES = {"_gitignore": ".gitignore", "_gitkeep": ".gitkeep"}
+RENAMES = {"_gitignore": ".gitignore", "_gitkeep": ".gitkeep", "_gitattributes": ".gitattributes"}
 
 
 def default_engine_spec() -> str:

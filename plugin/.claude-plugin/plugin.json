@@ -1,7 +1,7 @@
 {
   "name": "foreman",
   "description": "Coordinate Claude Code worker sessions across repos from a workspace of config and an on-disk task ledger",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "dstout-devops"
   }

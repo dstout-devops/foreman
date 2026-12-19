@@ -13,7 +13,7 @@ typo never silently does nothing. Paths in TOML may use forward slashes on Windo
 | `warn_total_writers` | int ≥1 | 4 | the board and lint warn above this many writing tasks across all repos |
 | `landing` | `pr` \| `pr-owner-merges` \| `local-merge` | | default landing mode for repos |
 | `[ledger]` | table | see below | where the ledger lives, relative to the workspace root |
-| `[rotation]` | `block_precompact_when_dirty`, `rotate_on_milestone` (bool) | | coordinator rotation policy (phase 2 hooks read it) |
+| `[rotation]` | `block_precompact_when_dirty` (bool, default true), `rotate_on_milestone` (bool) | | the PreCompact hook refuses compaction while the workspace has uncommitted paths; `/foreman:rotate` is suggested at milestones |
 | `[full_runs]` | `every_merges`, `max_age_h` (int) | | default trigger for a repo's full tier after merge |
 | `[brief]` | `max_chars` (int ≥500) | 8000 | cap on `foreman brief` |
 | `[resources.<name>]` | `capacity` (int ≥1), `description` | | an exclusive resource: at most `capacity` writing tasks may use it |
@@ -112,3 +112,8 @@ a worker would be started with.
 | `plan` | path of the plan it belongs to |
 | `blocked_on` | who or what it waits for |
 | `created`, `updated` | ISO-8601 UTC |
+
+## Decision frontmatter
+`decisions/YYYY-MM-DD-<slug>.md`, from `foreman decision new`: `date`, `status` (proposed | accepted | superseded),
+`supersedes` (decision file stems), `superseded_by`, `repos`. `--supersedes` sets the old record's `status` and
+`superseded_by`, so "what replaced what" is a lookup, not a reading of history.

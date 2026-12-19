@@ -29,7 +29,7 @@ foreman doctor
 foreman lint
 ```
 
-## Commands (0.1.0)
+## Commands (0.1.1)
 | Command | Does |
 |---|---|
 | `foreman init <path>` | create a workspace from the templates |
@@ -40,8 +40,19 @@ foreman lint
 | `foreman tier <repo> [base..head]` | the gate tier a change needs, the deciding paths and rules |
 | `foreman explain <task>` | a worker's merged permissions and env, with the layer each came from (`--json`: the settings file) |
 | `foreman task new <id> --repo R --title T` | a draft task from the template |
+| `foreman task set <id> --status S` | change a task; transitions and required fields are checked (`--set k=v`, `--force`) |
+| `foreman plan new\|done <slug>` | start an execution plan; move it to completed once its tasks are closed |
+| `foreman decision new <slug>` | a decision record; `--supersedes` marks the old one superseded |
+| `foreman commit -m M` | regenerate the board, refuse on lint errors, commit the workspace (`--check`: list uncommitted paths) |
+| `foreman rotate` | commit a rewritten handoff so a fresh coordinator can take over |
+| `foreman garden` | report stale tasks, expired leases, orphan worktrees, finished plans; changes nothing |
 
-Coordinator hooks, dispatch, landing and the reconciler arrive in phases 2-4 ([architecture](docs/architecture.md#phases)).
+Plugin (`/foreman:plan`, `/foreman:rotate`, `/foreman:garden`, plus hooks): in a session whose directory is inside a
+workspace, the brief is injected at start, resume, `/clear` and after compaction; compaction is refused while the
+workspace has uncommitted changes; each turn ends with the board regenerated and the ledger lint-clean. Outside a
+workspace the hooks do nothing. The hooks run `python`, which must be the Python foreman is installed in.
+
+Dispatch, landing and the reconciler arrive in phases 3-4 ([architecture](docs/architecture.md#phases)).
 
 ## Develop
 ```

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from importlib.resources import files
 from pathlib import Path
 
-from . import __version__, brief, doctor, ledger, perms, tier
+from . import __version__, brief, doctor, garden, ledger, ops, perms, tier
 from .config import ConfigError, Workspace, find_root, load
 from .tasks import Task, TaskFormatError, parse, parse_text, write
 from .workspace_init import init
@@ -62,6 +62,7 @@ def cmd_doctor(args) -> int:
 def cmd_lint(args) -> int:
     ws = _workspace(args)
     tasks, findings = ledger.lint(ws)
+    findings += ops.bad_transitions(ws, tasks)
     text = ledger.board(ws, tasks)
     if not ledger.board_is_current(ws, text):
         findings.append(ledger.Finding("warn", "board/BOARD.md", "out of date: run `foreman board`"))
@@ -186,6 +187,90 @@ def cmd_task_new(args) -> int:
     return 0
 
 
+def _fields(pairs: list[str] | None) -> dict[str, str]:
+    out = {}
+    for pair in pairs or []:
+        if "=" not in pair:
+            raise UsageError(f"--set takes key=value, got {pair!r}")
+        k, v = pair.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+def cmd_task_set(args) -> int:
+    ws = _workspace(args)
+    fields = _fields(args.set)
+    if args.blocked_on:
+        fields["blocked_on"] = args.blocked_on
+    task, old = ops.set_task(ws, args.id, args.status, fields, args.unset, args.force)
+    _, findings = ledger.lint(ws)
+    mine = [f for f in findings if f.where == f"tasks/{task.path.name}"]
+    change = f"{old} -> {task.status}" if old != task.status else task.status
+    print(f"{task.id}: {change}")
+    for f in mine:
+        print(f)
+    return 1 if any(f.level == "error" for f in mine) else 0
+
+
+def cmd_plan_new(args) -> int:
+    ws = _workspace(args)
+    print(f"created {ops.new_plan(ws, args.slug, args.title)}")
+    return 0
+
+
+def cmd_plan_done(args) -> int:
+    ws = _workspace(args)
+    print(f"moved to {ops.complete_plan(ws, args.slug, args.force)}")
+    return 0
+
+
+def cmd_decision_new(args) -> int:
+    ws = _workspace(args)
+    path = ops.new_decision(ws, args.slug, args.title, args.supersedes, args.repos)
+    print(f"created {path}")
+    for old in args.supersedes or []:
+        print(f"marked {old} superseded by {path.stem}")
+    return 0
+
+
+def cmd_commit(args) -> int:
+    ws = _workspace(args)
+    if args.check:
+        changed = ops.dirty(ws)
+        for c in changed:
+            print(c)
+        return 1 if changed else 0
+    sha = ops.commit(ws, args.message, push=args.push, allow_errors=args.allow_errors)
+    print(f"committed {sha}" + (" and pushed" if args.push else "") if sha else "nothing to commit")
+    return 0
+
+
+def cmd_rotate(args) -> int:
+    """Close a coordinator session: the handoff must be rewritten, then everything is committed."""
+    ws = _workspace(args)
+    handoff = ws.ledger_path("handoff")
+    rel = handoff.relative_to(ws.root).as_posix()
+    if ops.is_git(ws) and rel not in ops.dirty(ws) and not args.force:
+        raise UsageError(f"{rel} is unchanged since the last commit: write the handoff first (or --force)")
+    sha = ops.commit(ws, args.message or "rotate: hand off", push=args.push)
+    print(f"committed {sha}" if sha else "nothing to commit")
+    print("Now start fresh: /clear here (the SessionStart hook re-injects the brief), or open a new session in "
+          f"{ws.root}.")
+    return 0
+
+
+def cmd_garden(args) -> int:
+    ws = _workspace(args)
+    items = garden.run(ws, stale_days=args.stale_days)
+    if args.json:
+        print(json.dumps([i.as_dict() for i in items], indent=2))
+    else:
+        for i in items:
+            print(i)
+        print(f"{len(items)} items" if items else "nothing to tend")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="foreman", description=__doc__)
     p.add_argument("--version", action="version", version=f"foreman {__version__}")
@@ -237,6 +322,53 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--depends-on", nargs="*", dest="depends_on")
     t.add_argument("--tier", choices=["lint", "fast", "seam", "full"])
     t.set_defaults(func=cmd_task_new)
+
+    t = tsub.add_parser("set", help="change a task's status or fields (transitions are checked)")
+    t.add_argument("id")
+    t.add_argument("--status", choices=list(ops.TRANSITIONS))
+    t.add_argument("--blocked-on", dest="blocked_on")
+    t.add_argument("--set", nargs="+", metavar="KEY=VALUE", help="fields; lists are comma separated")
+    t.add_argument("--unset", nargs="+", metavar="KEY")
+    t.add_argument("--force", action="store_true", help="allow a transition or missing field the rules refuse")
+    t.set_defaults(func=cmd_task_set)
+
+    s = sub.add_parser("plan", help="execution plans")
+    psub = s.add_subparsers(dest="plan_command", required=True)
+    t = psub.add_parser("new", help="a new plan in plans/active/ from the template")
+    t.add_argument("slug")
+    t.add_argument("--title", required=True)
+    t.set_defaults(func=cmd_plan_new)
+    t = psub.add_parser("done", help="move a plan to plans/completed/ once its tasks are done or dropped")
+    t.add_argument("slug")
+    t.add_argument("--force", action="store_true")
+    t.set_defaults(func=cmd_plan_done)
+
+    s = sub.add_parser("decision", help="decision records")
+    dsub = s.add_subparsers(dest="decision_command", required=True)
+    t = dsub.add_parser("new", help="a new decision record (decisions/YYYY-MM-DD-<slug>.md)")
+    t.add_argument("slug")
+    t.add_argument("--title", required=True)
+    t.add_argument("--supersedes", nargs="+", metavar="DECISION", help="earlier decisions (file stems) it replaces")
+    t.add_argument("--repos", nargs="+")
+    t.set_defaults(func=cmd_decision_new)
+
+    s = sub.add_parser("commit", help="regenerate the board, lint, and commit the workspace")
+    s.add_argument("-m", "--message", default="ledger: update")
+    s.add_argument("--push", action="store_true")
+    s.add_argument("--allow-errors", action="store_true", dest="allow_errors")
+    s.add_argument("--check", action="store_true", help="list uncommitted paths; exit 1 if any")
+    s.set_defaults(func=cmd_commit)
+
+    s = sub.add_parser("rotate", help="commit a rewritten handoff so a fresh coordinator can take over")
+    s.add_argument("-m", "--message")
+    s.add_argument("--push", action="store_true")
+    s.add_argument("--force", action="store_true", help="commit even if the handoff was not rewritten")
+    s.set_defaults(func=cmd_rotate)
+
+    s = sub.add_parser("garden", help="report stale tasks, leases, orphan worktrees, finished plans (changes nothing)")
+    s.add_argument("--stale-days", type=int, default=garden.STALE_DAYS, dest="stale_days")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_garden)
     return p
 
 
@@ -249,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
         for p in e.problems:
             print(f"  {p}", file=sys.stderr)
         return 2
-    except (UsageError, FileExistsError, TaskFormatError, RuntimeError) as e:
+    except (UsageError, ops.OpError, FileExistsError, TaskFormatError, RuntimeError) as e:
         print(f"foreman: {e}", file=sys.stderr)
         return 2
 

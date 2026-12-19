@@ -1,0 +1,2 @@
+# The ledger is compared byte for byte (board --check) and parsed on every hook: keep LF everywhere.
+* text=auto eol=lf

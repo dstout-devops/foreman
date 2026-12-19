@@ -42,15 +42,33 @@ rule keeps its source; deny wins over allow and ask from any layer. `*_commands`
 and `PowerShell(...)` rules. `foreman explain` prints the merged result with sources, or the settings JSON a worker
 would get.
 
-## Plugin hooks (phase 2-3)
-The plugin is installed at user scope, so its hooks run in every session. Each exits 0 at once unless the session is
-a coordinator (its `cwd` is inside a workspace) or a worker (`FOREMAN_ROLE=worker`). Hooks read the hook input's
-`cwd`, never `CLAUDE_PROJECT_DIR`, which stays at the launch directory in worktree sessions.
+## Plugin hooks
+The plugin is installed at user scope, so its hooks run in every session. `plugin/hooks/run.py` imports
+`foreman.hooks` (or the checkout's `src/` beside it) and exits 0 with no output unless the hook input's `cwd` is inside
+a workspace; it never uses `CLAUDE_PROJECT_DIR`, which stays at the launch directory in worktree sessions. Workers
+(`FOREMAN_ROLE=worker`) get no coordinator hooks.
+
+| Event | Coordinator behaviour |
+|---|---|
+| SessionStart (startup, resume, clear, compact) | `additionalContext` = a one-line note on why, then `foreman brief`, capped at 9,500 characters |
+| PreCompact (manual, auto) | `decision: block` while the workspace has uncommitted paths (policy `rotation.block_precompact_when_dirty`); otherwise stdout steers the summary toward unrecorded decisions and the owner's words |
+| Stop | regenerates BOARD.md; blocks once (`stop_hook_active` lets the next stop through) on lint errors or transitions since HEAD that the table refuses |
+
+A hook that raises exits 1 with the error on stderr: never a block, so a bug cannot wedge a session.
+
+## Task transitions
+`foreman task set` enforces: draft → ready | dropped; ready → claimed | draft | blocked | dropped; claimed → working
+| ready | blocked | dropped; working → review | ready | blocked | dropped; review → landing | working | blocked |
+dropped; landing → done | review | blocked; blocked → anything open; dropped → draft; done is terminal. Entering
+claimed needs `writer` and `writes`, working also `branch`, review and landing `branch`, blocked `blocked_on`.
+`--force` overrides. `foreman lint` and the Stop hook compare each task with its committed version and warn on a
+move the table refuses (a hand edit).
 
 ## Phases
 1. Engine skeleton: CLI (`init`, `doctor`, `lint`, `board`, `brief`, `tier`, `explain`, `task new`), schemas,
    templates, plugin manifest, tests. **Done in 0.1.0.**
-2. Coordinator loop: SessionStart / PreCompact / Stop hooks; `/foreman:plan`, `/foreman:rotate`, `/foreman:garden`.
+2. Coordinator loop: SessionStart / PreCompact / Stop hooks; `/foreman:plan`, `/foreman:rotate`, `/foreman:garden`;
+   `task set` (checked transitions), `plan`, `decision`, `commit`, `rotate`, `garden`. **Done in 0.1.1.**
 3. Workers: dispatch (settings rendering, claim, lease), worker hooks (write-scope, steer, kill-switch,
    report-check), `/foreman:dispatch`, `/foreman:land`, `/foreman:onboard`, reviewer and evidence-checker agents.
 4. Reconciler and full runner.

@@ -30,7 +30,22 @@ injected by the plugin's SessionStart hook). Keep it that way: write state down 
 | Which gate tier does a change need? | `foreman tier <repo> <base>..<head>` (no range: the working tree) |
 | What permissions would a worker get, and from where? | `foreman explain <task>` or `foreman explain --repo <r> --profile <p>` |
 | New task | `foreman task new <id> --repo <r> --title "..."` |
+| Change a task (transitions checked) | `foreman task set <id> --status <s>` (`--set k=v`, `--blocked-on "..."`) |
+| New plan / finish a plan | `foreman plan new <slug> --title "..."` / `foreman plan done <slug>` |
+| Record a decision | `foreman decision new <slug> --title "..." [--supersedes <older>]` |
+| Commit the workspace (board regenerated, lint must pass) | `foreman commit -m "..."` |
+| Hand off and start fresh | `/foreman:rotate` (ends with `foreman rotate`, then `/clear`) |
+| What has gone stale? | `foreman garden` (`/foreman:garden`) |
 | Health check | `foreman doctor` |
+
+## Session rhythm
+- The plugin's hooks re-inject `foreman brief` at start, resume, `/clear` and after compaction; refuse compaction
+  while the workspace has uncommitted changes; and at the end of each turn regenerate the board and refuse to stop
+  on ledger lint errors.
+- Change task frontmatter with `foreman task set`, not by hand: it checks transitions and required fields.
+- Commit after each meaningful change (`foreman commit`). Rotate at milestones (`/foreman:rotate`), not when the
+  context is already full.
+- Plan multi-task work with `/foreman:plan`: validation contract first, then tasks.
 
 ## Product repos
 Each repo keeps its own CLAUDE.md, rules, hooks and checks; a worker follows them. Briefs say what to do and which

@@ -18,7 +18,7 @@ def test_init_then_lint_board_brief(tmp_path, capsys):
     code, out, _ = run(capsys, "init", str(root), "--name", "alpha", "--no-git")
     assert code == 0 and "workspace 'alpha' created" in out
     for rel in ("workspace.toml", "CONSTRAINTS.md", "CLAUDE.md", ".gitignore", "board/BOARD.md",
-                "board/tasks/.gitkeep", "profiles/worker-default.toml", "handoff/LATEST.md"):
+                "board/tasks/.gitkeep", ".gitattributes", "profiles/worker-default.toml", "handoff/LATEST.md"):
         assert (root / rel).is_file(), rel
     assert "{{" not in (root / "workspace.toml").read_text(encoding="utf-8")
     assert run(capsys, "-w", str(root), "lint")[0] == 0
