@@ -112,9 +112,8 @@ the basename at any depth (`*.md`); `**` spans directories (including none); `*`
 trailing `/` means everything under it; `{a,b}` alternatives expand.
 
 ## Runners
-Self-hosted Actions runners, per repo, on a machine that volunteers. [runners.md](runners.md) is the design. Built so
-far: the configuration and its checks, `runners check`, and `runners build`, `up`, `down`, `status` and `prune`.
-Not yet: `watch` (nothing starts the next runner after a job by itself), `route` and `workflows`.
+Self-hosted Actions runners, per repo, on a machine that volunteers. [runners.md](runners.md) is the design. All of it is
+built as of 0.1.11.
 
 `[runner_envs.<name>]` in `workspace.toml`, a recipe that names no repo:
 
@@ -173,6 +172,18 @@ The commands that act run only where `.foreman/local.toml` says `host = true`; e
 | `foreman runners up [repo ...]` | one pass. Per hosted repo: refuses it if public without `allow_public` or if `gh` has no admin right; removes exited containers and this machine's offline registrations; starts runners until each pool has `count` or the machine has `max_running`, one per pool in turn; stops idle runners above `count`, newest first. A second pass with nothing changed does nothing. `--dry-run`. Never builds or pulls: a missing image is an error naming `runners build` |
 | `foreman runners down [repo ...]` | removes idle runners' registrations and stops them; a runner with a job is left to finish (`--now` stops it and fails the job); `--volumes` also removes the repo's cache volumes. The repo stays down (a file under `.foreman/run/runners/`) until `runners up <repo>` names it |
 | `foreman runners prune [repo ...]` | removes this machine's offline registrations that have no container here, and containers whose registration is gone. `--dry-run` |
+| `foreman runners watch` | `up` every `[reconcile] interval_s` (`--interval`) until Ctrl-C or `.foreman/run/RUNNERS_STOP` exists. A runner ends after its one job; this starts the next. `foreman reconcile watch` runs the same pass each tick on a machine that hosts. A line that only repeats the pass before is printed once |
+
+Two commands work on any machine, hosting or not, because they are about the repository and not about runners:
+
+| Command | Does |
+|---|---|
+| `foreman runners route <repo> local\|hosted [--env E]` | `local` sets the pool's Actions variable to the environment's labels as a JSON list; `hosted` deletes it, so jobs fall back to the pool's `hosted` runner. It is a repository setting: without `--yes` it only says what it would change. Runs already queued keep the runner they were queued for. `runners status` shows where each pool is routed, and says when a variable sends jobs here while no runner is up |
+| `foreman runners workflows <repo> [--env E]` | in a worktree of its own, from the remote default branch, on branch `foreman/runners`: rewrites each `runs-on` whose whole value is one plain label equal to a pool's `hosted` into `${{ fromJSON(vars.<VARIABLE> \|\| '"<hosted>"') }}`, keeping indentation, comments and line endings; lists every `runs-on` it left alone and why; commits and prints the diff. Nothing leaves the machine. With `--open` it pushes the branch and opens a pull request by the repo's landing mode (`local-merge`: the branch only); it never merges and never touches the variable. It refuses beside an in-flight task whose `writes` may overlap `.github/workflows/**`, and when the branch already exists (then `--open` publishes that branch). Nothing to rewrite leaves no branch |
+
+The rewritten workflow behaves exactly as before until the variable is set, so its pull request can merge before
+any runner exists; after that, moving a repo's jobs between this machine and hosted runners is `runners route`,
+not a commit.
 
 Each runner is one container for one job. For every start, foreman asks the forge through `gh api` for a
 just-in-time configuration and hands it to the container through the child process's environment: it is never on a

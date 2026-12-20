@@ -158,5 +158,5 @@ with `git bisect run` in that checkout and raises a draft `full-red-<repo>-<sha>
 6. Pilot, measured.
 7. Self-hosted Actions runners per repo, on a machine that volunteers ([runners.md](runners.md)). Configuration,
    its checks in `lint` and `doctor`, and `runners check`: **0.1.8.** `runners build`, `up`, `down`, `status`,
-   `prune` over `wslc` or Docker: **0.1.10.** Keeping pools filled (`watch`), routing and the workflow pull
-   request: not built.
+   `prune` over `wslc` or Docker: **0.1.10.** `runners watch` and the same pass in `reconcile watch`, `route`,
+   `workflows`: **0.1.11.**

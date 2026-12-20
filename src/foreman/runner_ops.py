@@ -17,6 +17,7 @@ import platform
 import re
 import secrets
 import subprocess
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -506,6 +507,7 @@ def status(ws, rt: Runtime, ex=execute, names: list[str] | None = None) -> dict:
     pools_out = []
     for name in targets:
         st = states[name]
+        current = None if st.refused else variables(ex, st.slug)
         for pool in runners.pools(ws.repos[name]):
             alive = st.of(pool.env, "idle", "busy", "starting")
             short = max(pool.count - len(alive), 0)
@@ -521,9 +523,13 @@ def status(ws, rt: Runtime, ex=execute, names: list[str] | None = None) -> dict:
                 why = f"max_running is {cap}"
             elif short:
                 why = "`foreman runners up` starts them"
+            to = "unknown" if current is None else routed(current.get(pool.variable), all_envs[pool.env])
+            if to == "local" and not alive:
+                why = (why + "; " if why else "") + f"{pool.variable} sends jobs here and no runner is up: they wait"
             pools_out.append({"repo": name, "env": pool.env, "wanted": pool.count,
                               "idle": len(st.of(pool.env, "idle")), "busy": len(st.of(pool.env, "busy")),
-                              "starting": len(st.of(pool.env, "starting")), "short": short, "why": why})
+                              "starting": len(st.of(pool.env, "starting")), "short": short, "routed": to,
+                              "why": why})
     return {
         "runtime": rt.name, "running": running, "max_running": cap, "pools": pools_out,
         "stale_registrations": [f"{n}: {r.name}" for n, st in states.items() for r in st.stale(mine)],
@@ -537,6 +543,7 @@ def status_lines(s: dict) -> list[str]:
     for p in s["pools"]:
         parts = [f"{p['idle']} idle", f"{p['busy']} busy"] + ([f"{p['starting']} starting"] if p["starting"] else [])
         tail = f"; short {p['short']}" if p["short"] else ""
+        tail += f"; jobs routed {p['routed']}"
         lines.append(f"{p['repo']} {p['env']}: wanted {p['wanted']}: {', '.join(parts)}{tail}"
                      + (f": {p['why']}" if p["why"] else ""))
     for label, key in (("offline registration with no container here", "stale_registrations"),
@@ -567,3 +574,259 @@ def image_checks(ws, rt: Runtime, now: datetime | None = None) -> list[tuple[str
         else:
             out.append(("ok", label, f"{image}, {days} days old"))
     return out
+
+
+# --- keeping pools filled ----------------------------------------------------------------------------------------
+
+def pass_lines(ws, ex=execute, runtime=runtime_for) -> list[str]:
+    """One `up` pass as lines for a watch loop; a machine that hosts nothing says nothing, an error is a line."""
+    if not runners.hosted_repos(ws):
+        return []
+    try:
+        lines, _ = up(ws, runtime(ws, ex), ex)
+    except RunnerError as e:
+        return [f"runners: {e}"]
+    return [f"runners: {line}" for line in lines]
+
+
+def watch(ws_loader, interval: int, stop_file: Path, echo=print, sleep=time.sleep, one_pass=pass_lines) -> None:
+    """`up` every `interval` seconds until `stop_file` appears (or Ctrl-C). A runner ends after its one job; this
+    is what starts the next. Lines that only repeat the pass before (a refusal, a missing image) are said once."""
+    last: list[str] = []
+    while not stop_file.exists():
+        lines = one_pass(ws_loader())
+        if lines != last:
+            stamp = datetime.now(timezone.utc).strftime("%H:%M:%S")
+            for line in lines:
+                echo(f"{stamp} {line}")
+        last = lines
+        sleep(interval)
+    stop_file.unlink(missing_ok=True)
+
+
+# --- routing: the repository variable a workflow's runs-on follows -----------------------------------------------
+
+def _pool(ws, repo_name: str, env: str | None):
+    if repo_name not in ws.repos:
+        raise RunnerError(f"unknown repo: {repo_name}")
+    mine = runners.pools(ws.repos[repo_name])
+    if not mine:
+        raise RunnerError(f"{repo_name} has no pools (no [runners] in repos/{repo_name}.toml)")
+    if env:
+        found = [p for p in mine if p.env == env]
+        if not found:
+            raise RunnerError(f"{repo_name} has no pool of environment {env!r}")
+        return found[0]
+    if len(mine) > 1:
+        raise RunnerError(f"{repo_name} has pools {', '.join(p.env for p in mine)}: say which with --env")
+    return mine[0]
+
+
+def _slug(ws, repo_name: str) -> str:
+    s = runners.slug(ws.repos[repo_name].remote)
+    if not s:
+        raise RunnerError(f"{repo_name}: its remote is not a repository whose Actions `gh` can reach")
+    return s
+
+
+def route_value(env) -> str:
+    return json.dumps(env.all_labels, separators=(",", ":"))
+
+
+def variables(ex, slug: str) -> dict[str, str] | None:
+    code, out = ex(["gh", "variable", "list", "--repo", slug, "--json", "name,value"])
+    if code != 0:
+        return None
+    try:
+        return {v["name"]: v["value"] for v in json.loads(out or "[]")}
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def routed(value: str | None, env) -> str:
+    """local | hosted | elsewhere: where a pool's variable sends its jobs."""
+    if value is None:
+        return "hosted"
+    try:
+        labels = json.loads(value)
+    except ValueError:
+        return "elsewhere"
+    if isinstance(labels, list) and {str(x).lower() for x in labels} <= {x.lower() for x in env.all_labels} and labels:
+        return "local"
+    return "elsewhere"
+
+
+def route(ws, repo_name: str, target: str, env: str | None = None, yes: bool = False, ex=execute) -> list[str]:
+    """Point a pool's jobs at this workspace's runners (`local`) or back at the hosted runner (`hosted`).
+
+    This changes a repository setting, so without `yes` it only says what it would do."""
+    pool = _pool(ws, repo_name, env)
+    environment = runners.envs(ws)[pool.env]
+    slug = _slug(ws, repo_name)
+    current = variables(ex, slug)
+    if current is None:
+        raise RunnerError(f"{repo_name}: cannot read {slug}'s Actions variables with gh")
+    now = current.get(pool.variable)
+    value = route_value(environment)
+    if target == "local":
+        if now == value:
+            return [f"{repo_name}: {pool.variable} already routes {pool.env} jobs to local runners"]
+        what = f"set {slug}'s Actions variable {pool.variable} to {value}"
+        cmd = ["gh", "variable", "set", pool.variable, "--repo", slug, "--body", value]
+        after = (f"{pool.env} jobs whose runs-on follows {pool.variable} now wait for a local runner: "
+                 f"`foreman runners up {repo_name}`")
+    else:
+        if now is None:
+            return [f"{repo_name}: {pool.variable} is not set: {pool.env} jobs already run on {pool.hosted}"]
+        what = f"delete {slug}'s Actions variable {pool.variable} (now {now})"
+        cmd = ["gh", "variable", "delete", pool.variable, "--repo", slug]
+        after = f"{pool.env} jobs whose runs-on follows {pool.variable} now run on {pool.hosted}"
+    if not yes:
+        return [f"{repo_name}: would {what}", "nothing changed: this is a repository setting, add --yes to change it"]
+    code, out = ex(cmd)
+    if code != 0:
+        raise RunnerError(f"{repo_name}: could not {what}: {_last(out)}")
+    return [f"{repo_name}: done: {what}", f"{repo_name}: {after}",
+            f"{repo_name}: runs already queued keep the runner they were queued for"]
+
+
+# --- the workflow change, as a branch and (on request) a pull request --------------------------------------------
+
+WORKFLOW_BRANCH = "foreman/runners"
+WORKFLOW_GLOB = runners.WORKFLOW_DIR + "/**"
+COMMIT_SUBJECT = "CI: let jobs follow the runner routing variable"
+
+
+def rewrite(text: str, candidates: list, mine: list, all_envs: dict) -> tuple[str, list[str], list[str]]:
+    """(new text, lines changed, lines left alone and why) for one workflow file.
+
+    Only a `runs-on` whose whole value is one plain scalar equal to exactly one candidate pool's `hosted` label is
+    rewritten, and only that value: indentation, comment and line ending stay. Everything else is left and named."""
+    lines = text.splitlines(keepends=True)
+    changed: list[str] = []
+    left: list[str] = []
+    for number, job, value, indent, following in runners.scan(text):
+        labels, shown = runners._labels(value, following, indent)
+        matches = [p for p in candidates if labels and len(labels) == 1 and p.hosted.lower() == labels[0].lower()]
+        if len(matches) == 1:
+            raw = lines[number - 1]
+            head = re.match(r"^(\s*runs-on\s*:\s*)", raw)
+            rest = raw[head.end():]
+            body = rest.rstrip("\r\n")
+            written = runners._uncomment(body)
+            lines[number - 1] = head.group(1) + matches[0].expression() + body[len(written):] + rest[len(body):]
+            changed.append(f"line {number} job {job}: {shown} -> follows {matches[0].variable}")
+        elif len(matches) > 1:
+            left.append(f"line {number} job {job}: {shown}: pools {', '.join(p.env for p in matches)} share this "
+                        "hosted label; say which with --env")
+        else:
+            note = runners._classify("", "", number, job, value, indent, following, mine, all_envs).note
+            left.append(f"line {number} job {job}: {shown}: {note}")
+    return "".join(lines), changed, left
+
+
+def _git(ex, path, *args: str) -> tuple[int, str]:
+    return ex(["git", "-C", str(path), *args])
+
+
+def _open_workflow_pr(ws, ex, repo, slug: str, summary: str) -> list[str]:
+    mode = repo.data.get("landing") or ws.data.get("landing", "pr-owner-merges")
+    if mode == "local-merge" or not repo.remote:
+        return [f"{repo.name}: lands by local merge: branch {WORKFLOW_BRANCH} stays local for the owner to merge"]
+    code, out = _git(ex, repo.path, "push", "-u", "origin", WORKFLOW_BRANCH)
+    if code != 0:
+        raise RunnerError(f"{repo.name}: push failed: {_last(out)}")
+    body = ("Each job that ran on a hosted runner a local pool can replace now reads its runner from a repository "
+            "variable, and falls back to the same hosted runner while the variable is unset. Nothing changes "
+            f"until the variable is set (`foreman runners route {repo.name} local`).\n\n{summary}\n\n"
+            "Made by `foreman runners workflows`; only `runs-on` values were touched.")
+    code, out = ex(["gh", "pr", "create", "--repo", slug, "--head", WORKFLOW_BRANCH, "--base", repo.default_branch,
+                    "--title", COMMIT_SUBJECT, "--body", body])
+    if code != 0:
+        raise RunnerError(f"{repo.name}: the branch is pushed, but gh pr create failed: {_last(out)}")
+    return [f"{repo.name}: opened {_last(out)} (never merged by foreman)"]
+
+
+def workflows(ws, repo_name: str, env: str | None = None, open_pr: bool = False, ex=execute) -> list[str]:
+    """Prepare the workflow change on branch `foreman/runners` in a worktree of its own; with `open_pr`, push it
+    and open a pull request. The main checkout, every worker's worktree and the routing variable are untouched."""
+    from . import globs, ledger
+    if repo_name not in ws.repos:
+        raise RunnerError(f"unknown repo: {repo_name}")
+    repo = ws.repos[repo_name]
+    mine = runners.pools(repo)
+    candidates = [_pool(ws, repo_name, env)] if env else mine
+    if not mine:
+        raise RunnerError(f"{repo_name} has no pools (no [runners] in repos/{repo_name}.toml)")
+    slug = _slug(ws, repo_name)
+    if not repo.path.is_dir():
+        raise RunnerError(f"{repo_name}: {repo.path} does not exist: run `foreman sync`")
+    tasks, _ = ledger.lint(ws)
+    clash = [t.id for t in tasks if t.repo == repo_name and t.status in ledger.IN_FLIGHT
+             and any(globs.may_overlap(w, WORKFLOW_GLOB) for w in t.writes)]
+    if clash:
+        raise RunnerError(f"{repo_name}: in-flight task {', '.join(clash)} may write {WORKFLOW_GLOB}: land it first")
+
+    if _git(ex, repo.path, "rev-parse", "--verify", "--quiet", f"refs/heads/{WORKFLOW_BRANCH}")[0] == 0:
+        if not open_pr:
+            raise RunnerError(f"{repo_name}: branch {WORKFLOW_BRANCH} already exists: `--open` pushes it and opens "
+                              "its pull request; or delete it to start again")
+        return _open_workflow_pr(ws, ex, repo, slug, "")
+
+    _git(ex, repo.path, "fetch", "-q", "origin")
+    base = f"origin/{repo.default_branch}"
+    if _git(ex, repo.path, "rev-parse", "--verify", "--quiet", base)[0] != 0:
+        base = repo.default_branch
+    tree = (ws.shared or ws.root) / ".foreman" / "run" / "runners" / "worktrees" / repo_name
+    if tree.exists():
+        raise RunnerError(f"{repo_name}: {tree} is in the way: remove it (`git worktree remove`) and run again")
+    tree.parent.mkdir(parents=True, exist_ok=True)
+    code, out = _git(ex, repo.path, "worktree", "add", "-q", "-b", WORKFLOW_BRANCH, str(tree), base)
+    if code != 0:
+        raise RunnerError(f"{repo_name}: could not add a worktree from {base}: {_last(out)}")
+
+    def abandon() -> None:
+        _git(ex, repo.path, "worktree", "remove", "--force", str(tree))
+        _git(ex, repo.path, "branch", "-D", WORKFLOW_BRANCH)
+
+    lines: list[str] = []
+    summary: list[str] = []
+    try:
+        folder = tree / runners.WORKFLOW_DIR
+        files = sorted(p for p in folder.glob("*") if p.suffix in (".yml", ".yaml")) if folder.is_dir() else []
+        all_envs = runners.envs(ws)
+        any_change = False
+        for path in files:
+            rel = f"{runners.WORKFLOW_DIR}/{path.name}"
+            with open(path, encoding="utf-8", newline="") as f:
+                text = f.read()
+            new, changed, left = rewrite(text, candidates, mine, all_envs)
+            summary += [f"- `{rel}` {c}" for c in changed]
+            lines += [f"{repo_name}: {rel} {c}" for c in changed]
+            lines += [f"{repo_name}: left alone: {rel} {x}" for x in left]
+            if changed:
+                any_change = True
+                with open(path, "w", encoding="utf-8", newline="") as f:
+                    f.write(new)
+        if not any_change:
+            abandon()
+            return lines + [f"{repo_name}: nothing to rewrite on {base}" + ("" if files else ": no workflows")]
+        _git(ex, tree, "add", runners.WORKFLOW_DIR)
+        code, out = _git(ex, tree, "commit", "-q", "-m", COMMIT_SUBJECT, "-m",
+                         "Each rewritten job reads its runner from a repository variable and falls back to the "
+                         "hosted runner it used before while the variable is unset.\n\n" + "\n".join(summary))
+        if code != 0:
+            abandon()
+            raise RunnerError(f"{repo_name}: the commit failed: {_last(out)}")
+        diff = _git(ex, tree, "show", "--format=", "--patch", "HEAD")[1]
+    except OSError as e:
+        abandon()
+        raise RunnerError(f"{repo_name}: {e}")
+    _git(ex, repo.path, "worktree", "remove", "--force", str(tree))
+    lines += diff.splitlines()
+    lines.append(f"{repo_name}: committed on branch {WORKFLOW_BRANCH} from {base}; nothing has left this machine")
+    if open_pr:
+        lines += _open_workflow_pr(ws, ex, repo, slug, "\n".join(summary))
+    else:
+        lines.append(f"{repo_name}: `foreman runners workflows {repo_name} --open` pushes it and opens the pull request")
+    return lines

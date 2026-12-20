@@ -2,7 +2,8 @@
 
 **Status: partly built.** 0.1.8: the configuration keys, `foreman runners check`, and the `lint` and `doctor`
 checks marked *(0.1.8)*. 0.1.10: `runners build`, `status`, `up`, `down` and `prune` over `wslc` or Docker, and
-`doctor`'s image check. Not built: `watch` and the pass in `reconcile watch`, `route`, `workflows`.
+`doctor`'s image check. 0.1.11: `runners watch` and the pass in `reconcile watch`, `route`, `workflows`. Every
+command in section 3 now exists.
 [config.md](config.md) is the reference for what is built; where it and this document differ, it is right. The owner answered the open
 questions on 2026-12-20; section 8 records the answers and what is still to verify.
 

@@ -49,6 +49,9 @@ foreman lint
 | `foreman rotate` | commit a rewritten handoff so a fresh coordinator can take over |
 | `foreman runners check [repo ...]` | each workflow job's `runs-on` against the repo's runner pools ([docs/runners.md](docs/runners.md)); reads only |
 | `foreman runners build\|up\|down\|status\|prune` | on a machine that hosts: build images, start the runners the pools want, stop them, report, clean up leftovers |
+| `foreman runners watch` | keep the pools filled: `up` every `[reconcile] interval_s` (`reconcile watch` does the same on a machine that hosts) |
+| `foreman runners route <repo> local\|hosted` | point a pool's jobs at local runners or back at the hosted one, by a repository variable; changes it only with `--yes` |
+| `foreman runners workflows <repo>` | prepare the `runs-on` change on branch `foreman/runners`; `--open` pushes it and opens a pull request (never merges) |
 | `foreman garden` | report stale tasks, expired leases, orphan worktrees, finished plans; changes nothing |
 | `foreman dispatch <id>` | claim a ready task and start a background worker in its own worktree (`--dry-run` shows the command and any refusal) |
 | `foreman steer <id> "..."` / `foreman stop <id>` | tell a running worker something / stop it (it may only report) |
