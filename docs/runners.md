@@ -468,10 +468,12 @@ Not decisions: facts this document could not settle, each of which can change a 
   CPU and memory limits, named volumes, environment taken from the calling process by name, removal on exit, and
   JSON listings shaped like Docker's all work, so one command set serves both runtimes. `--privileged` is refused,
   which is why a machine hosting a `dind` environment goes to Docker.
-- **The just-in-time endpoint**: confirmed in the forge's documentation as `POST
-  /repos/{owner}/{repo}/actions/runners/generate-jitconfig` (`name`, `runner_group_id`, `labels`; admin on the
-  repo, `repo` scope). Not yet called for real: whether it adds `self-hosted` itself is unstated, so foreman sends
-  it; and that the default `command` starts the runner in a given image is untried until a first real runner.
+- **The just-in-time endpoint**: `POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig` (`name`,
+  `runner_group_id`, `labels`; admin on the repo, `repo` scope). Tried for real on 2026-12-20 with 0.1.10, `wslc`
+  and the forge's own runner image (runner 2.339.1): `runners up` registered one runner on a private repository,
+  it came online and idle within twenty seconds with exactly the labels sent (the forge adds none, so sending
+  `self-hosted` is needed), a second `up` did nothing, and `runners down` left no registration, container or
+  volume. The default `command` works with that image. Not yet tried: a runner taking a job.
 - **Billing**: read on the forge's billing pages on 2026-12-20. Self-hosted runner usage is listed as free and as
   not reducing the plan's included usage. The per-minute charge announced for self-hosted runners in private
   repositories (December 2025) is still marked postponed, with no new date; it is neither in effect nor withdrawn,
