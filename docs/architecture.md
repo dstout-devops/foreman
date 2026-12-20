@@ -26,7 +26,7 @@ One Markdown file per task: TOML frontmatter between `+++` lines, then `## Brief
 | Rule | Why |
 |---|---|
 | Frontmatter has one writer (coordinator or reconciler); a worker writes only its Report | one page per agent loses no facts; a shared table loses ~28% |
-| In-flight tasks of one repo may not have overlapping `writes` | parallel writers on shared code break silently; overlap is checked conservatively |
+| In-flight tasks of one repo may not have overlapping `writes`, unless `depends_on` orders them | parallel writers on shared code break silently; overlap is checked conservatively; a chained pair lands in order, and lint warns while the later one runs early |
 | `claimed` + `working` tasks count against `max_writers` and resources | review capacity and exclusive tools (one GUI editor per checkout) are the real limits |
 | BOARD.md is generated and depends only on the ledger | `board --check` can be a hook; nobody hand-edits a view |
 

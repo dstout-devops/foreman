@@ -47,6 +47,29 @@ def test_overlapping_writes_in_flight(workspace):
     assert len(clashes) == 1 and "b's" in clashes[0].message
 
 
+def test_overlap_chained_by_depends_on_is_not_an_error(workspace):
+    workspace.task("a", status="review", branch="b1", writes=["src/net/**"])
+    workspace.task("b", status="working", writer="s2", branch="b2", writes=["src/net/codec.py"], depends_on=["a"])
+    _, findings = ledger.lint(workspace.load())
+    assert not [f for f in errors(findings) if "may overlap" in f.message], messages(findings)
+    assert "in flight while dependency 'a' is 'review'" in messages(findings)
+
+
+def test_overlap_chained_transitively_is_not_an_error(workspace):
+    workspace.task("a", status="review", branch="b1", writes=["src/net/**"])
+    workspace.task("m", status="done", writes=["docs/**"], depends_on=["a"])
+    workspace.task("b", status="working", writer="s2", branch="b2", writes=["src/net/codec.py"], depends_on=["m"])
+    _, findings = ledger.lint(workspace.load())
+    assert not [f for f in errors(findings) if "may overlap" in f.message], messages(findings)
+
+
+def test_depends_on_cycle_does_not_hang_and_still_counts_as_chained(workspace):
+    workspace.task("a", status="working", writer="s1", branch="b1", writes=["src/**"], depends_on=["b"])
+    workspace.task("b", status="working", writer="s2", branch="b2", writes=["src/x.py"], depends_on=["a"])
+    _, findings = ledger.lint(workspace.load())
+    assert not [f for f in errors(findings) if "may overlap" in f.message]
+
+
 def test_disjoint_writes_are_fine(workspace):
     workspace.task("a", status="working", writer="s1", branch="b1", writes=["src/net/**"])
     workspace.task("b", status="working", writer="s2", branch="b2", writes=["docs/**"])

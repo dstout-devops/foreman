@@ -214,7 +214,7 @@ a worker would be started with.
 |---|---|
 | `id` | `^[a-z0-9][a-z0-9-]*$`; equals the file name |
 | `title`, `repo`, `status` | required; status is one of draft, ready, claimed, working, review, landing, done, blocked, dropped |
-| `writes`, `reads` | globs; required for a writing task; in-flight tasks of one repo must not overlap |
+| `writes`, `reads` | globs; required for a writing task; in-flight tasks of one repo must not overlap unless `depends_on` chains them (directly or through other tasks) |
 | `depends_on` | task ids |
 | `tier` | the tier the change is expected to need |
 | `profile` | overrides the repo's profile |
