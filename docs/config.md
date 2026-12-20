@@ -20,6 +20,8 @@ typo never silently does nothing. Paths in TOML may use forward slashes on Windo
 | `[resources.<name>]` | `capacity` (int ≥1), `description` | | an exclusive resource: at most `capacity` writing tasks may use it |
 | `[permissions]` | see Permissions | | added to every worker |
 | `[reconcile]` | `auto_dispatch` (bool, false), `run_full` (bool, false), `interval_s` (int ≥10, 60), `shared_failure_min` (int ≥2, 3) | | what `reconcile tick` may start on its own, how often `watch` ticks, when a repeated error raises a task |
+| `[runner_envs.<name>]` | table; `<name>` matches `^[a-z0-9][a-z0-9-]*$` | | a runner environment: see Runners |
+| `[runners]` | `name_prefix` (string, `fm-<workspace name>`), `image_max_age_d` (int ≥1, 30) | | how runners are named; how old an environment's image may be before `doctor` warns. Read from 0.1.8, used once runners can be started |
 | `[dispatch]` | `lease_hours` (int, 8), `add_workspace_dir` (bool, true), `plugin_dir`, `claude` (strings) | | worker launch: lease length; give workers the workspace with `--add-dir`; a `--plugin-dir` for workers; the `claude` executable |
 
 `[ledger]` keys and defaults: `tasks = "board/tasks"`, `board = "board/BOARD.md"`, `plans = "plans"`,
@@ -44,6 +46,7 @@ The file name is the repo's name in tasks.
 | `[full]` | `command`, `checkout`, `every_merges`, `max_age_h` | | the full tier after merge: what runs, in which dedicated checkout, how often |
 | `[permissions]` | see Permissions | | |
 | `[env]` | string → string | | added to the worker's environment |
+| `[runners]` | `pools` (array, required), `allow_public` (bool, false) | | this repo's runner pools: see Runners |
 
 ### Where a repo is checked out
 A repo is identified by its `remote`; where it sits on disk is the machine's business. The checkout is the first of:
@@ -70,8 +73,19 @@ path = "D:/work/app"          # this one is somewhere else
 ```
 A `[repos.<name>]` table for a repo the workspace does not have is an error.
 
+Whether this machine hosts runners is said here too (see Runners):
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `runners.host` | bool | false | this machine runs pools; absent or false, it hosts nothing |
+| `runners.max_running` | int ≥1 | 2 | runner containers at once, across all repos |
+| `runners.repos` | array of repo names | every repo with pools | host only these; a name the workspace does not have is an error, one with no pools a warning |
+| `runners.runtime` | `auto` \| `wslc` \| `docker` | `auto` | what runs the containers. `auto`: `wslc` when it is on PATH and no hosted environment gives jobs Docker, else `docker` when its daemon runs Linux containers. A named runtime is never swapped for the other |
+| `runners.wslc`, `runners.docker` | strings | `wslc`, `docker` | the executables |
+
 ### .foreman/repo.toml (optional, in the product repo)
-May hold only `[tiers]`, `escalate` and `[full]`. Each key present replaces the workspace's value for that repo; the
+May hold only `[tiers]`, `escalate` and `[full]` (never `[runners]`: a repo does not grant itself a place on a
+machine). Each key present replaces the workspace's value for that repo; the
 rest (path, caps, profile, permissions) always comes from the workspace. `foreman tier` and `foreman doctor` say
 which file a repo's tier map came from.
 
@@ -96,6 +110,57 @@ Tiers rank `lint < fast < seam < full`; a change takes the highest of its paths'
 Repo-relative, gitignore-style: a pattern containing `/` is anchored at the root (`docs/**`); one without matches
 the basename at any depth (`*.md`); `**` spans directories (including none); `*` and `?` stay in one segment; a
 trailing `/` means everything under it; `{a,b}` alternatives expand.
+
+## Runners
+Self-hosted Actions runners, per repo, on a machine that volunteers. [runners.md](runners.md) is the design; as of
+0.1.8 the configuration is validated, `foreman runners check` and `foreman doctor` report on it, and nothing yet
+starts a runner.
+
+`[runner_envs.<name>]` in `workspace.toml`, a recipe that names no repo:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `image` | string | required | the container image a runner of this environment runs in |
+| `build` | string | | a directory in the workspace holding a `Dockerfile` the image is built from (checked to exist) |
+| `labels` | array of strings, each `^[A-Za-z0-9][A-Za-z0-9._-]*$` | `["foreman-<name>"]` | labels a job's `runs-on` must carry. `self-hosted` and `foreman` are always added, so neither may be listed; nor may a hosted runner's name, nor a label of another environment (compared without case) |
+| `docker` | `none` \| `dind` \| `socket` | `none` | whether a job can use Docker: not at all, a private daemon, or the host's own |
+| `allow_host_docker` | bool | false | must be true for `docker = "socket"` |
+| `cpus` | number > 0 | no limit | CPU limit per runner |
+| `memory` | string, `^[0-9]+[mg]$` | no limit | memory limit per runner, e.g. `"8g"` |
+| `caches` | array of absolute container paths | `[]` | each gets a volume per repo and environment that outlives runners |
+| `[runner_envs.<name>.env]` | string → string | | environment variables for the runner's container; not for secrets |
+
+A pool, one entry of `pools` under `[runners]` in `repos/<name>.toml` (the repo needs a `remote`):
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `env` | string | required | a `[runner_envs.<name>]`; one pool per environment per repo |
+| `count` | int ≥0 | 1 | runners wanted at once; 0 pauses the pool |
+| `variable` | string, `^[A-Z][A-Z0-9_]*$` | `RUNS_ON_<ENV>`, upper case, `-` as `_` | the repo's Actions variable its workflows read to choose a runner; distinct within a repo |
+| `hosted` | string | `ubuntu-latest` | the hosted runner the same jobs use when routed away from this machine |
+
+```toml
+# workspace.toml
+[runner_envs.build]
+image = "local/runner-build:1"
+caches = ["/home/runner/.cache"]
+
+# repos/app.toml
+[runners]
+pools = [{ env = "build", count = 2 }]
+
+# .foreman/local.toml
+[runners]
+host = true
+```
+
+`foreman runners check [repo ...]` reads each checkout's `.github/workflows/*.yml` and `*.yaml` line by line and
+classes every job's `runs-on`: `pool` (this repo's labels, or the pool's variable), `hosted`, `unmatched` (labels
+no environment of the repo has: the job would wait for ever; exit 1) or `unreadable` (a matrix or an expression: a
+line scan does not guess). For a hosted job a pool can take, it prints the `runs-on` line to use. `foreman lint`
+warns about `unmatched` and `unreadable` jobs in the repos this machine hosts. `foreman doctor`, on a machine that
+hosts, reports the runtime `auto` chose and why, the pools' total against `max_running`, and for each hosted repo
+its visibility and whether `gh` has the admin right a runner needs; a public repo fails without `allow_public`.
 
 ## profiles/&lt;name&gt;.toml
 | Key | Type | Meaning |

@@ -56,6 +56,82 @@
         "every_merges": {"type": "integer", "minimum": 1},
         "max_age_h": {"type": "integer", "minimum": 1}
       }
+    },
+    "runner_env": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "build": {
+          "type": "string",
+          "minLength": 1
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          }
+        },
+        "docker": {
+          "type": "string",
+          "enum": [
+            "none",
+            "dind",
+            "socket"
+          ]
+        },
+        "allow_host_docker": {
+          "type": "boolean"
+        },
+        "cpus": {
+          "type": "number"
+        },
+        "memory": {
+          "type": "string",
+          "pattern": "^[0-9]+[mg]$"
+        },
+        "caches": {
+          "$ref": "#/$defs/strings"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "runner_pool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "env"
+      ],
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "variable": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "hosted": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   }
 }

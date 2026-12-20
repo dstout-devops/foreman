@@ -35,6 +35,15 @@
     "escalate": {"$ref": "common#/$defs/globs"},
     "full": {"$ref": "common#/$defs/full"},
     "permissions": {"$ref": "common#/$defs/permissions"},
-    "env": {"type": "object", "additionalProperties": {"type": "string"}}
+    "env": {"type": "object", "additionalProperties": {"type": "string"}},
+    "runners": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pools"],
+      "properties": {
+        "pools": {"type": "array", "items": {"$ref": "common#/$defs/runner_pool"}},
+        "allow_public": {"type": "boolean"}
+      }
+    }
   }
 }

@@ -1,7 +1,9 @@
 # Self-hosted runners (proposal)
 
-**Status: a specification, not yet built.** Nothing here exists in the engine. The owner answered its open
-questions on 2026-12-20; section 8 records the answers and what is still to verify before building.
+**Status: partly built.** Since 0.1.8 the configuration keys are validated, `foreman runners check` exists, and
+`lint` and `doctor` make the checks marked *(0.1.8)* below; [config.md](config.md) is the reference for what is
+built. Nothing yet builds an image, starts or stops a runner, or touches a repository. The owner answered the open
+questions on 2026-12-20; section 8 records the answers and what is still to verify.
 
 The aim: a repo keeps using GitHub Actions (workflows, checks on pull requests, the Actions tab), while the jobs run
 on the owner's machine and not on hosted minutes. foreman keeps a small pool of runners per repo on a machine that
@@ -184,7 +186,9 @@ container per repo (`foreman.paused=true`), and `up <repo>` by name removes it.
 **`foreman reconcile watch`** runs the same pass each tick when this machine hosts, so one terminal keeps both
 workers and runners going (decision 4).
 
-### `foreman lint` (offline, errors unless marked)
+### `foreman lint` (offline, errors unless marked) *(0.1.8)*
+Also errors: an environment name outside the pattern, `cpus` not above 0, a cache path that is not absolute, an
+empty `pools`, two pools of one repo sharing a variable.
 - a pool's `env` is not a `[runner_envs]` table; two pools of one repo name the same environment
 - a label in two environments; a label that is `self-hosted`, `foreman` or a hosted runner's name
 - `docker = "socket"` without `allow_host_docker = true`
@@ -195,7 +199,8 @@ workers and runners going (decision 4).
   runner (the same finding `runners check` explains in full)
 
 ### `foreman doctor`
-Always: environments and pools are consistent (as lint). When this machine hosts, also:
+Always: environments and pools are consistent (as lint). When this machine hosts, also (the first two and the
+last *(0.1.8)*; images, pool state and routing come with the commands that make them):
 - which runtime `auto` chose and why; that it is on PATH and can start a Linux container; for `wslc`, that the WSL
   version has it; for `docker`, that the daemon answers
 - an environment this machine hosts that the chosen runtime cannot run (for one, `docker = "dind"` where the
@@ -206,7 +211,8 @@ Always: environments and pools are consistent (as lint). When this machine hosts
   points here while the pool has no runner
 - total wanted against `max_running`
 
-When it does not host, one line: "this machine hosts no runners". `doctor` never changes anything.
+When it does not host, one line: "this machine hosts no runners" (and nothing at all in a workspace that defines
+no environment and no pool). `doctor` never changes anything.
 
 ## 4. Lifecycle on a Windows machine
 
@@ -409,8 +415,9 @@ status` showing no registrations and no containers is the proof that nothing is 
 (`down --volumes`) and the images removes the rest.
 
 **What foreman itself may do.** `runners up`, `down` and `prune` add and remove runners on repos, and `runners
-workflows --open` pushes a branch and opens a pull request: outward actions, the owner's to start. A worker's baseline permissions deny `foreman runners *` and `gh api` on the runner
-endpoints, so a worker can neither start a runner nor mint a configuration. `runners route` needs `--yes`.
+workflows --open` pushes a branch and opens a pull request: outward actions, the owner's to start. A worker's baseline permissions deny `foreman runners *`, `gh api` on the runner
+endpoints and `gh variable` *(0.1.8)*, so a worker can neither start a runner, mint a configuration nor flip a
+route. `runners route` needs `--yes`.
 
 ## 7. As an option in the successor
 
@@ -449,10 +456,10 @@ Answered by the owner on 2026-12-20. "As proposed" means the answer was this doc
 
 ### To verify before building
 Not decisions: facts this document could not settle, each of which can change a detail above.
-- **`wslc`**: the WSL version that carries it on the host; whether it has container labels and filtering by them,
-  CPU and memory limits, named volumes, environment passed without appearing on a command line, removal on exit,
-  and privileged containers. Each one missing either has a stated substitute (names for labels) or sends the
-  machine to Docker.
+- **`wslc`**: seen in its help at version 3.0.5 (2026-12-20): labels, a list filter, CPU and memory limits,
+  volumes, environment, removal on exit; no privileged containers, which is why 0.1.8 sends a machine hosting a
+  `dind` environment to Docker. Still to try for real: filtering by label, named volumes across containers, and
+  passing environment without a command line.
 - **The just-in-time endpoint** for a repository: its exact path and the permission `gh`'s login needs.
 - **Billing** for self-hosted minutes in private repositories, on GitHub's billing page, on the day.
 - **The runner image**: what the bare Actions runner image contains (`git`, a compiler), so the workspace's

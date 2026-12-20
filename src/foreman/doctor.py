@@ -10,7 +10,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from . import __version__, sync
+from . import __version__, runners, sync
 from .config import Workspace
 
 MIN_CLAUDE = (2, 1, 234)  # agent view needs 2.1.139; cross-session messaging on native Windows needs 2.1.234
@@ -139,4 +139,5 @@ def run(ws: Workspace | None, claude_json: Path | None = None) -> list[Check]:
     for name, repo in sorted(ws.repos.items()):
         if repo.path.is_dir():
             checks.append(trust_check(f"trust {name}", repo.path, trusted, "background workers start there"))
+    checks += [Check(*line) for line in runners.doctor(ws, _run, shutil.which)]
     return checks

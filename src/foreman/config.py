@@ -75,6 +75,7 @@ class Workspace:
     profiles: dict[str, dict] = field(default_factory=dict)
     profile_sources: dict[str, Path] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    local: dict = field(default_factory=dict)  # this machine's .foreman/local.toml (empty when absent or invalid)
 
     @property
     def name(self) -> str:
@@ -199,6 +200,7 @@ def load(root: Path) -> Workspace:
             lerrs = schema.validate(ld, "local")
             problems += [f"{LOCAL_FILE}: {e}" for e in lerrs]
             local = {} if lerrs else ld
+    ws.local = local
     if local.get("repos_dir"):
         repos_dir, dir_source = _resolve(shared, local["repos_dir"]), f"repos_dir in {LOCAL_FILE}"
     elif data.get("repos_dir"):
@@ -276,4 +278,7 @@ def _cross_checks(ws: Workspace) -> list[str]:
         if not repo.path.is_dir():
             hint = ": run `foreman sync` to clone it" if repo.remote else ""
             ws.warnings.append(f"{where}: path {repo.path} does not exist{hint}")
-    return problems
+    from . import runners  # here, not at the top: runners reads the types above
+    errors, warnings = runners.config_problems(ws, LOCAL_FILE)
+    ws.warnings += warnings
+    return problems + errors
