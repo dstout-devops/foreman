@@ -156,3 +156,6 @@ with `git bisect run` in that checkout and raises a draft `full-red-<repo>-<sha>
    ledger. **Done in 0.1.3.**
 5. Onboard the first workspace. Repos by remote, `sync`, `.foreman/local.toml`: **0.1.5.**
 6. Pilot, measured.
+7. Self-hosted Actions runners per repo, on a machine that volunteers ([runners.md](runners.md)). Configuration,
+   its checks in `lint` and `doctor`, and `runners check`: **0.1.8.** Starting, stopping and routing runners: not
+   built.

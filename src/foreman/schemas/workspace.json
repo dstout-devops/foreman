@@ -145,6 +145,26 @@
           "minimum": 2
         }
       }
+    },
+    "runner_envs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "common#/$defs/runner_env"
+      }
+    },
+    "runners": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name_prefix": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "image_max_age_d": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     }
   }
 }

@@ -4,6 +4,18 @@
   "additionalProperties": false,
   "properties": {
     "repos_dir": {"type": "string", "minLength": 1},
+    "runners": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {"type": "boolean"},
+        "max_running": {"type": "integer", "minimum": 1},
+        "repos": {"$ref": "common#/$defs/strings"},
+        "runtime": {"type": "string", "enum": ["auto", "wslc", "docker"]},
+        "wslc": {"type": "string", "minLength": 1},
+        "docker": {"type": "string", "minLength": 1}
+      }
+    },
     "repos": {
       "type": "object",
       "additionalProperties": {

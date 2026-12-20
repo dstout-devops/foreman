@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from importlib.resources import files
 from pathlib import Path
 
-from . import __version__, brief, dispatch, doctor, full, garden, land, ledger, ops, perms, reconcile, tier
+from . import __version__, brief, dispatch, doctor, full, garden, land, ledger, ops, perms, reconcile, runners, tier
 from . import sync as sync_
 from .config import ConfigError, Workspace, find_root, load
 from .tasks import Task, TaskFormatError, parse, parse_text, write
@@ -64,6 +64,7 @@ def cmd_lint(args) -> int:
     ws = _workspace(args)
     tasks, findings = ledger.lint(ws)
     findings += ops.bad_transitions(ws, tasks)
+    findings += [ledger.Finding("warn", where, message) for where, message in runners.lint_warnings(ws)]
     text = ledger.board(ws, tasks)
     if not ledger.board_is_current(ws, text):
         findings.append(ledger.Finding("warn", "board/BOARD.md", "out of date: run `foreman board`"))
@@ -274,6 +275,26 @@ def cmd_sync(args) -> int:
         if not results:
             print("no repos: add repos/<name>.toml")
     return 0 if all(r.ok for r in results) else 1
+
+
+def cmd_runners_check(args) -> int:
+    ws = _workspace(args)
+    try:
+        jobs, notes = runners.check(ws, args.repos or None)
+    except ValueError as e:
+        raise UsageError(str(e))
+    bad = [j for j in jobs if j.kind == "unmatched"]
+    if args.json:
+        print(json.dumps({"jobs": [j.as_dict() for j in jobs], "notes": notes}, indent=2))
+    else:
+        for j in jobs:
+            print(j)
+        for n in notes:
+            print(n)
+        if jobs:
+            counts = {k: sum(1 for j in jobs if j.kind == k) for k in ("pool", "hosted", "unmatched", "unreadable")}
+            print(", ".join(f"{v} {k}" for k, v in counts.items()))
+    return 1 if bad else 0
 
 
 def cmd_garden(args) -> int:
@@ -491,6 +512,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--push", action="store_true")
     s.add_argument("--force", action="store_true", help="commit even if the handoff was not rewritten")
     s.set_defaults(func=cmd_rotate)
+
+    s = sub.add_parser("runners", help="self-hosted Actions runners (docs/runners.md)")
+    nsub = s.add_subparsers(dest="runners_cmd", required=True)
+    t = nsub.add_parser("check", help="each workflow job's runs-on against the repo's pools (reads only)")
+    t.add_argument("repos", nargs="*", help="repos to check (default: every repo with pools)")
+    t.add_argument("--json", action="store_true")
+    t.set_defaults(func=cmd_runners_check)
 
     s = sub.add_parser("garden", help="report stale tasks, leases, orphan worktrees, finished plans (changes nothing)")
     s.add_argument("--stale-days", type=int, default=garden.STALE_DAYS, dest="stale_days")

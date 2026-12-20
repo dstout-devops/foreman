@@ -24,4 +24,7 @@ deny_commands = [
   "gh pr merge *",
   "gh api *merge*",
   "gh repo delete *",
+  "foreman runners *",
+  "gh api *actions/runners*",
+  "gh variable *",
 ]
