@@ -30,7 +30,7 @@ foreman doctor
 foreman lint
 ```
 
-## Commands (0.1.5)
+## Commands (0.1.6)
 | Command | Does |
 |---|---|
 | `foreman init <path>` | create a workspace from the templates |

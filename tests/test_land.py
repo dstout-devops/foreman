@@ -117,6 +117,16 @@ def test_done_refuses_unmerged(workspace):
         land.done(workspace.load(), "a")
 
 
+def test_done_says_when_already_done_or_not_yet_opened(workspace):
+    working(workspace, status="done")
+    for force in (False, True):
+        with pytest.raises(land.LandError, match="a is already done"):
+            land.done(workspace.load(), "a", force=force)
+    working(workspace, tid="r", branch="b", status="review")
+    with pytest.raises(land.LandError, match="status is 'review', not 'landing': run `foreman land open r` first"):
+        land.done(workspace.load(), "r")
+
+
 def test_mark_review(workspace):
     working(workspace)
     assert land.mark_review(workspace.load(), "a").status == "review"

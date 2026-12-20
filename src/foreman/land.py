@@ -171,8 +171,11 @@ def _append_section(task: Task, section: str, line: str) -> None:
 def done(ws: Workspace, task_id: str, force: bool = False, runner=subprocess.run) -> list[str]:
     """Close a merged task and tell its in-flight siblings. Returns the ids told."""
     task = _load(ws, task_id)
+    if task.status == "done":
+        raise LandError(f"{task_id} is already done: nothing to land")
     if task.status != "landing" and not force:
-        raise LandError(f"status is {task.status!r}: open the PR first (or --force)")
+        raise LandError(f"status is {task.status!r}, not 'landing': run `foreman land open {task_id}` first "
+                        "(or --force)")
     if not force and not is_merged(ws, task, runner):
         raise LandError(f"{task.meta.get('branch')} is not merged into {ws.repos[task.repo].default_branch} yet")
     ops.set_task(ws, task_id, "done", force=force)
