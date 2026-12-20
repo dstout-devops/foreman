@@ -245,13 +245,19 @@ def tick(ws: Workspace, agents: list[dict] | None = None, now: datetime | None =
     return out
 
 
-def watch(ws_loader, interval: int, stop_file, echo=print) -> None:
-    """Tick until `stop_file` appears (or Ctrl-C). Reloads the workspace each time: config may change."""
+def watch(ws_loader, interval: int, stop_file, echo=print, extra=None) -> None:
+    """Tick until `stop_file` appears (or Ctrl-C). Reloads the workspace each time: config may change.
+
+    `extra(ws)` returns more lines for each tick (the runner pass, on a machine that hosts runners); lines that only
+    repeat the tick before are said once."""
+    last: list[str] = []
     while not stop_file.exists():
         ws = ws_loader()
         t = tick(ws)
+        more = extra(ws) if extra else []
         stamp = datetime.now(timezone.utc).strftime("%H:%M:%S")
-        for line in t.actions + t.notes:
+        for line in t.actions + t.notes + (more if more != last else []):
             echo(f"{stamp} {line}")
+        last = more
         time.sleep(interval)
     stop_file.unlink(missing_ok=True)

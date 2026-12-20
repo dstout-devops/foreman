@@ -23,6 +23,7 @@ class World:
         self.regs: dict[str, dict[int, dict]] = {}  # slug -> id -> {name, online, busy}
         self.visibility: dict[str, str] = {}
         self.volumes: set[str] = set()
+        self.vars: dict[str, dict[str, str]] = {}   # slug -> Actions variables
         self.calls: list[tuple[list[str], dict | None]] = []
         self.fail_run = False
         self.clock = 0
@@ -38,6 +39,17 @@ class World:
         return self._gh(cmd) if cmd[0] == "gh" else self._runtime(cmd, env)
 
     def _gh(self, cmd):
+        if cmd[1] == "variable":
+            held = self.vars.setdefault(cmd[cmd.index("--repo") + 1], {})
+            if cmd[2] == "list":
+                return 0, json.dumps([{"name": k, "value": v} for k, v in held.items()])
+            if cmd[2] == "set":
+                held[cmd[3]] = cmd[cmd.index("--body") + 1]
+            else:
+                del held[cmd[3]]
+            return 0, ""
+        if cmd[1] == "pr":
+            return 0, "https://example.test/pull/7"
         path = next(a for a in cmd if a.startswith("repos/"))
         slug = "/".join(path.split("/")[1:3])
         regs = self.regs.setdefault(slug, {})
@@ -247,7 +259,7 @@ def test_status(host):
     ws = host.load()
     s = runner_ops.status(ws, world.runtime(), world.ex)
     assert s["pools"] == [{"repo": "app", "env": "build", "wanted": 2, "idle": 0, "busy": 0, "starting": 0,
-                           "short": 2, "why": "`foreman runners up` starts them"}]
+                           "short": 2, "routed": "hosted", "why": "`foreman runners up` starts them"}]
     up(host, world)
     world.set_busy(world.live()[0])
     s = runner_ops.status(ws, world.runtime(), world.ex)
@@ -310,3 +322,195 @@ def test_command_is_a_known_key():
     assert schema.validate(ok, "workspace") == []
     ok["runner_envs"]["b"]["command"] = "run"
     assert schema.validate(ok, "workspace")
+
+
+# --- watch -------------------------------------------------------------------------------------------------------
+
+def test_watch_refills_after_a_job_and_says_repeats_once(host):
+    world = World()
+    stop = host.root / "STOP"
+    said, ticks = [], []
+
+    def one_pass(ws):
+        return runner_ops.pass_lines(ws, world.ex, lambda ws, ex: world.runtime())
+
+    def sleep(_):
+        ticks.append(len(world.live()))
+        if len(ticks) == 2:                     # a job ran: its runner and registration are gone
+            gone = world.live()[0]
+            del world.containers[gone]
+            del world.regs["example/app"][world.reg_named(gone)[1]]
+        if len(ticks) == 4:
+            world.images.clear()                # from here every pass can only complain, and does so once
+            world.containers.clear()
+            world.regs["example/app"].clear()
+        if len(ticks) == 7:
+            stop.write_text("", encoding="utf-8")
+
+    runner_ops.watch(host.load, 1, stop, echo=said.append, sleep=sleep, one_pass=one_pass)
+    assert ticks[:4] == [2, 2, 2, 2] and not stop.exists()
+    assert sum("start a build runner" in ln for ln in said) == 3      # two at first, one refill
+    assert sum("is not here" in ln for ln in said) == 1
+
+
+def test_pass_lines_is_silent_where_nothing_is_hosted_and_survives_a_dead_runtime(host):
+    def no_runtime(ws, ex):
+        raise runner_ops.RunnerError("no container runtime is usable: wslc is not on PATH")
+    assert runner_ops.pass_lines(host.load(), None, no_runtime) == [
+        "runners: no container runtime is usable: wslc is not on PATH"]
+    host.local("[runners]\nhost = false\n")
+    assert runner_ops.pass_lines(host.load(), None, no_runtime) == []
+
+
+def test_reconcile_watch_carries_the_runner_pass(git_ws):
+    from foreman import reconcile
+    stop = git_ws.root / "STOP"
+    said, n = [], []
+
+    def sleep(_):
+        n.append(1)
+        if len(n) == 3:
+            stop.write_text("", encoding="utf-8")
+    import time
+    real, time.sleep = time.sleep, sleep
+    try:
+        reconcile.watch(git_ws.load, 1, stop, echo=said.append, extra=lambda ws: ["runners: x"])
+    finally:
+        time.sleep = real
+    assert sum(ln.endswith("runners: x") for ln in said) == 1
+
+
+# --- route -------------------------------------------------------------------------------------------------------
+
+def test_route_says_first_and_changes_only_with_yes(host):
+    world = World()
+    ws = host.load()
+    lines = runner_ops.route(ws, "app", "local", ex=world.ex)
+    assert "would set example/app's Actions variable RUNS_ON_BUILD" in lines[0] and "add --yes" in lines[1]
+    assert world.vars.get("example/app", {}) == {}
+    lines = runner_ops.route(ws, "app", "local", yes=True, ex=world.ex)
+    assert world.vars["example/app"] == {"RUNS_ON_BUILD": '["self-hosted","foreman","foreman-build"]'}
+    assert "already routes" in runner_ops.route(ws, "app", "local", yes=True, ex=world.ex)[0]
+    s = runner_ops.status(ws, world.runtime(), world.ex)["pools"][0]
+    assert s["routed"] == "local" and "no runner is up: they wait" in s["why"]
+    assert "would delete" in runner_ops.route(ws, "app", "hosted", ex=world.ex)[0]
+    runner_ops.route(ws, "app", "hosted", yes=True, ex=world.ex)
+    assert world.vars["example/app"] == {}
+    assert "is not set" in runner_ops.route(ws, "app", "hosted", yes=True, ex=world.ex)[0]
+    with pytest.raises(runner_ops.RunnerError, match="no pool of environment"):
+        runner_ops.route(ws, "app", "local", env="gpu", ex=world.ex)
+
+
+def test_routed_reads_what_the_variable_holds(host):
+    env = runners.envs(host.load())["build"]
+    assert runner_ops.routed(None, env) == "hosted"
+    assert runner_ops.routed('["self-hosted","foreman-build"]', env) == "local"
+    assert runner_ops.routed('["self-hosted","gpu"]', env) == "elsewhere"
+    assert runner_ops.routed("ubuntu-latest", env) == "elsewhere"
+
+
+# --- workflows ---------------------------------------------------------------------------------------------------
+
+WORKFLOW = (
+    "name: ci\r\n"
+    "jobs:\r\n"
+    "  build:\r\n"
+    "    runs-on: ubuntu-latest   # the usual\r\n"
+    "  quoted:\r\n"
+    "    runs-on: 'ubuntu-latest'\n"
+    "  mac:\n"
+    "    runs-on: macos-15\n"
+    "  matrix:\n"
+    "    runs-on: ${{ matrix.os }}\n"
+    "  listed:\n"
+    "    runs-on: [ubuntu-latest]\n"
+)
+EXPR = "${{ fromJSON(vars.RUNS_ON_BUILD || '\"ubuntu-latest\"') }}"
+
+
+def test_rewrite_touches_only_plain_hosted_values_and_keeps_the_rest_of_each_line(host):
+    ws = host.load()
+    mine = runners.pools(ws.repos["app"])
+    new, changed, left = runner_ops.rewrite(WORKFLOW, mine, mine, runners.envs(ws))
+    assert new == WORKFLOW.replace("runs-on: ubuntu-latest   # the usual\r\n", f"runs-on: {EXPR}   # the usual\r\n") \
+                          .replace("runs-on: 'ubuntu-latest'\n", f"runs-on: {EXPR}\n").replace(
+                              "runs-on: [ubuntu-latest]\n", f"runs-on: {EXPR}\n")
+    assert len(changed) == 3 and len(left) == 2 and "macos-15" in left[0] and "matrix" in left[1]
+    again, changed, left = runner_ops.rewrite(new, mine, mine, runners.envs(ws))
+    assert again == new and changed == [] and sum("follows the variable" in x for x in left) == 3
+
+
+@pytest.fixture
+def flow(host, make_repo):
+    """`app` with a workflow committed, and an `ex` that runs git for real but never reaches a forge."""
+    from tests.conftest import git
+    wf = host.repo_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "ci.yml").write_bytes(WORKFLOW.encode("utf-8"))
+    git(host.repo_path, "config", "core.autocrlf", "false")
+    git(host.repo_path, "add", "-A")
+    git(host.repo_path, "commit", "-q", "-m", "ci")
+    world = World()
+    outward = []
+
+    def ex(cmd, env=None):
+        if cmd[0] == "gh" or "push" in cmd:
+            outward.append(cmd)
+            return world.ex(cmd) if cmd[0] == "gh" else (0, "")
+        return runner_ops.execute(cmd)
+    host.ex, host.outward, host.git = ex, outward, lambda *a: git(host.repo_path, *a)
+    return host
+
+
+def test_workflows_commits_on_a_branch_and_leaves_the_checkout_alone(flow):
+    lines = runner_ops.workflows(flow.load(), "app", ex=flow.ex)
+    text = "\n".join(lines)
+    assert "nothing has left this machine" in text and "left alone" in text and f"+    runs-on: {EXPR}" in text
+    assert flow.outward == []
+    assert flow.git("rev-parse", "--abbrev-ref", "HEAD").strip() == "main" and flow.git("status", "--porcelain") == ""
+    assert flow.git("diff", "--name-only", "main", "foreman/runners").split() == [".github/workflows/ci.yml"]
+    committed = flow.git("show", "foreman/runners:.github/workflows/ci.yml")
+    assert committed.count("vars.RUNS_ON_BUILD") == 3 and "macos-15" in committed
+    assert "foreman/runners" not in flow.git("worktree", "list")
+    with pytest.raises(runner_ops.RunnerError, match="already exists"):
+        runner_ops.workflows(flow.load(), "app", ex=flow.ex)
+
+
+def test_workflows_open_pushes_and_opens_a_pull_request_only_when_asked(flow):
+    runner_ops.workflows(flow.load(), "app", ex=flow.ex)
+    lines = runner_ops.workflows(flow.load(), "app", open_pr=True, ex=flow.ex)      # the branch from before
+    assert "opened https://example.test/pull/7" in lines[-1]
+    push, pr = flow.outward
+    assert push[-3:] == ["-u", "origin", "foreman/runners"]
+    assert pr[:3] == ["gh", "pr", "create"] and ["--base", "main"] == pr[pr.index("--base"):][:2]
+    assert not any("merge" in c for c in flow.outward) and not any(c[1] == "variable" for c in flow.outward)
+
+
+def test_workflows_with_nothing_to_rewrite_leaves_no_branch(flow):
+    flow.write_repo(extra=pools(1).replace('count = 1', 'count = 1, hosted = "ubuntu-22.04"'))
+    lines = runner_ops.workflows(flow.load(), "app", ex=flow.ex)
+    assert "nothing to rewrite" in lines[-1] and "foreman/runners" not in flow.git("branch", "--list")
+
+
+def test_workflows_local_merge_repos_get_a_branch_and_no_push(flow):
+    flow.write_repo(extra='landing = "local-merge"\n' + pools(1))
+    lines = runner_ops.workflows(flow.load(), "app", open_pr=True, ex=flow.ex)
+    assert "stays local" in lines[-1] and flow.outward == []
+
+
+def test_workflows_refuses_beside_an_in_flight_task_that_may_write_workflows(flow):
+    flow.task("ci", status="working", writer="w", branch="b", writes=[".github/**"])
+    with pytest.raises(runner_ops.RunnerError, match="in-flight task ci"):
+        runner_ops.workflows(flow.load(), "app", ex=flow.ex)
+    assert "foreman/runners" not in flow.git("branch", "--list")
+
+
+def test_route_and_workflows_from_the_command_line(flow, capsys, monkeypatch):
+    monkeypatch.setattr(runner_ops.route, "__defaults__", (None, False, flow.ex))
+    monkeypatch.setattr(runner_ops.workflows, "__defaults__", (None, False, flow.ex))
+    w = ["-w", str(flow.root)]
+    assert cli.main([*w, "runners", "route", "app", "local"]) == 0
+    assert "add --yes" in capsys.readouterr().out
+    assert cli.main([*w, "runners", "workflows", "app"]) == 0
+    assert "nothing has left this machine" in capsys.readouterr().out and flow.outward[-1][1] == "variable"
+    assert cli.main([*w, "runners", "workflows", "ghost"]) == 2

@@ -300,11 +300,28 @@ def cmd_runners_check(args) -> int:
 
 def cmd_runners(args) -> int:
     ws = _workspace(args)
+    if args.runners_cmd == "route":
+        for line in runner_ops.route(ws, args.repo, args.target, env=args.env, yes=args.yes):
+            print(line)
+        return 0
+    if args.runners_cmd == "workflows":
+        for line in runner_ops.workflows(ws, args.repo, env=args.env, open_pr=args.open):
+            print(line)
+        return 0
     if not runners.host(ws).enabled:
         print("this machine hosts no runners (no `host = true` under [runners] in .foreman/local.toml)")
         return 0
-    rt = runner_ops.runtime_for(ws)
     what = args.runners_cmd
+    if what == "watch":
+        stop_file = (ws.shared or ws.root) / ".foreman" / "run" / "RUNNERS_STOP"
+        interval = args.interval or ws.data.get("reconcile", {}).get("interval_s", 60)
+        print(f"keeping runner pools filled every {interval}s; stop with Ctrl-C or by creating {stop_file}")
+        try:
+            runner_ops.watch(lambda: _workspace(args), interval, stop_file)
+        except KeyboardInterrupt:
+            pass
+        return 0
+    rt = runner_ops.runtime_for(ws)
     if what == "build":
         results = runner_ops.build(ws, rt, args.envs or None)
         for name, code in results:
@@ -409,7 +426,7 @@ def cmd_reconcile(args) -> int:
         interval = args.interval or ws.data.get("reconcile", {}).get("interval_s", 60)
         print(f"reconciling {ws.root} every {interval}s; stop with Ctrl-C or by creating {stop_file}")
         try:
-            reconcile.watch(lambda: _workspace(args), interval, stop_file)
+            reconcile.watch(lambda: _workspace(args), interval, stop_file, extra=runner_ops.pass_lines)
         except KeyboardInterrupt:
             pass
         return 0
@@ -568,6 +585,20 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("repos", nargs="*")
     t.add_argument("--now", action="store_true", help="also stop runners that have a job (the job fails)")
     t.add_argument("--volumes", action="store_true", help="also remove the repo's cache volumes")
+    t.set_defaults(func=cmd_runners)
+    t = nsub.add_parser("watch", help="up every [reconcile] interval_s seconds: starts the next runner after each job")
+    t.add_argument("--interval", type=int)
+    t.set_defaults(func=cmd_runners)
+    t = nsub.add_parser("route", help="point a pool's jobs at local runners or back at the hosted one (a repo variable)")
+    t.add_argument("repo")
+    t.add_argument("target", choices=["local", "hosted"])
+    t.add_argument("--env", help="which pool, when the repo has several")
+    t.add_argument("--yes", action="store_true", help="change the repository's variable; without it, only say what would change")
+    t.set_defaults(func=cmd_runners)
+    t = nsub.add_parser("workflows", help="prepare the runs-on change on a branch; --open pushes it and opens a PR")
+    t.add_argument("repo")
+    t.add_argument("--env", help="which pool, when two share a hosted label")
+    t.add_argument("--open", action="store_true", help="push the branch and open a pull request (never merges)")
     t.set_defaults(func=cmd_runners)
     t = nsub.add_parser("prune", help="remove offline registrations and containers that lost theirs")
     t.add_argument("repos", nargs="*")
