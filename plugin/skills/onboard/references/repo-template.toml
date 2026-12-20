@@ -1,4 +1,6 @@
-path = "C:/git/<repo>"
+remote = "<the repo's remote URL: git -C <checkout> remote get-url origin>"
+# path: leave out. An existing checkout is named in this machine's .foreman/local.toml ([repos.<name>] path);
+# without one, `foreman sync` clones to .foreman/repos/<name>. Only a repo with no remote sets path (and local_only).
 remote = "https://github.com/<owner>/<repo>"
 default_branch = "main"
 max_writers = 1

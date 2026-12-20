@@ -1,1 +1,3 @@
 .foreman/run/
+.foreman/repos/
+.foreman/local.toml

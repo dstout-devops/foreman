@@ -25,15 +25,17 @@ claude plugin install foreman@foreman-local
 foreman init C:/git/my-workspace --name my-workspace
 cd C:/git/my-workspace
 # add repos/<name>.toml for each repo (see repos/README.md), then:
+foreman sync      # clone the repos this machine does not have yet
 foreman doctor
 foreman lint
 ```
 
-## Commands (0.1.3)
+## Commands (0.1.5)
 | Command | Does |
 |---|---|
 | `foreman init <path>` | create a workspace from the templates |
 | `foreman doctor` | check Python, git, Claude Code, gh, the engine pin and every repo |
+| `foreman sync [repo ...]` | clone each missing repo from its `remote`, fetch the rest; never touches a working tree (`--no-fetch`) |
 | `foreman lint` | validate config and the ledger: schemas, unknown repos and profiles, overlapping writes, caps, resources, leases |
 | `foreman board [--check]` | regenerate `board/BOARD.md` (or test that it is current) |
 | `foreman brief` | what a fresh coordinator needs: constraints, board, handoff, active plans |

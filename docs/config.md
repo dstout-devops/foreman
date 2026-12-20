@@ -9,6 +9,7 @@ typo never silently does nothing. Paths in TOML may use forward slashes on Windo
 | `name` | string, `^[a-z0-9][a-z0-9-]*$` | required | the workspace's name |
 | `engine` | version range | required | engine versions this workspace works with, e.g. `">=0.1,<0.2"` (`>=`, `>`, `<=`, `<`, `==`) |
 | `description` | string | | |
+| `repos_dir` | string | `.foreman/repos` | where a repo with a `remote` and no `path` is checked out, as `<repos_dir>/<name>`; `.foreman/local.toml` can replace it for one machine |
 | `default_profile` | string | `worker-default` | profile for repos that name none; must exist in `profiles/` |
 | `warn_total_writers` | int ≥1 | 4 | the board and lint warn above this many writing tasks across all repos |
 | `landing` | `pr` \| `pr-owner-merges` \| `local-merge` | | default landing mode for repos |
@@ -29,9 +30,9 @@ The file name is the repo's name in tasks.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `path` | string | required | the repo's main checkout; relative paths are from the workspace root |
-| `remote` | string | | its remote URL |
-| `local_only` | bool | false | no remote: never push |
+| `remote` | string | required unless `path` is set | the repo's identity: the URL `foreman sync` clones it from. Commit this, not a path |
+| `path` | string | `<repos_dir>/<name>` | the repo's main checkout, when it must be the same on every machine; otherwise leave it out and let each machine decide (below) |
+| `local_only` | bool | false | no remote: never push, never clone; needs `path` |
 | `default_branch` | string | `main` | |
 | `max_writers` | int ≥0 | 1 | writing tasks (`claimed`, `working`) allowed at once; 0 pauses the repo |
 | `profile` | string | workspace `default_profile` | the worker profile for this repo |
@@ -43,6 +44,31 @@ The file name is the repo's name in tasks.
 | `[full]` | `command`, `checkout`, `every_merges`, `max_age_h` | | the full tier after merge: what runs, in which dedicated checkout, how often |
 | `[permissions]` | see Permissions | | |
 | `[env]` | string → string | | added to the worker's environment |
+
+### Where a repo is checked out
+A repo is identified by its `remote`; where it sits on disk is the machine's business. The checkout is the first of:
+
+1. `[repos.<name>] path` in `.foreman/local.toml`;
+2. `path` in `repos/<name>.toml`;
+3. `<repos_dir>/<name>`, with `repos_dir` from `.foreman/local.toml`, else `workspace.toml`, else `.foreman/repos`.
+
+`foreman sync` clones any checkout that is missing from its `remote` and runs `git fetch --prune origin` in the
+rest (`--no-fetch`: clone only; name repos to limit it). It never touches a working tree or a branch, and it refuses
+a checkout whose `origin` is a different repository from `remote`. `foreman doctor` says which rule placed each repo.
+
+Relative paths are from the workspace's main checkout: in a git worktree of the workspace they resolve as they do
+in the workspace itself, so every worktree shares one set of checkouts and one `.foreman/local.toml`.
+
+### .foreman/local.toml (optional, this machine only)
+Gitignored. For checkouts that already exist somewhere else on this machine:
+
+```toml
+repos_dir = "C:/git"          # every repo without a path of its own is at C:/git/<name>
+
+[repos.app]
+path = "D:/work/app"          # this one is somewhere else
+```
+A `[repos.<name>]` table for a repo the workspace does not have is an error.
 
 ### .foreman/repo.toml (optional, in the product repo)
 May hold only `[tiers]`, `escalate` and `[full]`. Each key present replaces the workspace's value for that repo; the

@@ -1,5 +1,5 @@
-"""Load and validate a workspace: workspace.toml, repos/*.toml, profiles/*.toml, and each repo's optional
-.foreman/repo.toml override."""
+"""Load and validate a workspace: workspace.toml, repos/*.toml, profiles/*.toml, each repo's optional
+.foreman/repo.toml override, and this machine's optional .foreman/local.toml (where checkouts are)."""
 from __future__ import annotations
 
 import os
@@ -21,6 +21,8 @@ LEDGER_DEFAULTS = {
 }
 OVERRIDE_FILE = ".foreman/repo.toml"
 OVERRIDE_KEYS = ("tiers", "escalate", "full")
+LOCAL_FILE = ".foreman/local.toml"   # this machine only (gitignored): where checkouts are
+DEFAULT_REPOS_DIR = ".foreman/repos"  # where a repo with a remote and no path is checked out
 
 
 class ConfigError(Exception):
@@ -37,6 +39,12 @@ class Repo:
     source: Path
     override: Path | None = None  # the repo's own .foreman/repo.toml, when it supplied keys
     override_keys: tuple[str, ...] = ()
+    path_source: str = ""  # which file or default decided `path`
+
+    @property
+    def remote(self) -> str | None:
+        """The URL to clone from, or None for a repo that has none or is `local_only`."""
+        return None if self.data.get("local_only") else (self.data.get("remote") or None)
 
     @property
     def max_writers(self) -> int:
@@ -62,6 +70,7 @@ class Repo:
 class Workspace:
     root: Path
     data: dict
+    shared: Path | None = None  # the workspace's main checkout: `root`, unless `root` is a linked worktree of it
     repos: dict[str, Repo] = field(default_factory=dict)
     profiles: dict[str, dict] = field(default_factory=dict)
     profile_sources: dict[str, Path] = field(default_factory=dict)
@@ -141,13 +150,61 @@ def find_root(start: Path | None = None, explicit: str | None = None) -> Path | 
     return None
 
 
+def shared_root(root: Path) -> Path:
+    """The workspace's main checkout when `root` is a linked git worktree of it, else `root`.
+
+    Checkouts of the coordinated repos and .foreman/local.toml belong to the machine, not to one worktree of the
+    workspace, so relative repo paths and the local file are resolved from here. Read from git's own files (a
+    linked worktree's `.git` is a file naming its git dir, which holds `commondir`), so no process is started.
+    """
+    dotgit = root / ".git"
+    try:
+        if not dotgit.is_file():
+            return root
+        text = dotgit.read_text(encoding="utf-8").strip()
+        if not text.startswith("gitdir:"):
+            return root
+        gitdir = Path(text[len("gitdir:"):].strip())
+        if not gitdir.is_absolute():
+            gitdir = root / gitdir
+        common = Path((gitdir / "commondir").read_text(encoding="utf-8").strip())
+        if not common.is_absolute():
+            common = gitdir / common
+        common = common.resolve()
+    except OSError:
+        return root
+    main = common.parent
+    return main if common.name == ".git" and (main / "workspace.toml").is_file() else root
+
+
+def _resolve(base: Path, value: str) -> Path:
+    p = Path(value).expanduser()
+    return p if p.is_absolute() else (base / p).resolve()
+
+
 def load(root: Path) -> Workspace:
     problems: list[str] = []
     data = _read_toml(root / "workspace.toml", problems)
     if data is None:
         raise ConfigError(problems)
     problems += [f"workspace.toml: {e}" for e in schema.validate(data, "workspace")]
-    ws = Workspace(root=root, data=data)
+    shared = shared_root(root)
+    ws = Workspace(root=root, data=data, shared=shared)
+
+    local: dict = {}
+    local_path = shared / LOCAL_FILE
+    if local_path.is_file():
+        ld = _read_toml(local_path, problems)
+        if ld is not None:
+            lerrs = schema.validate(ld, "local")
+            problems += [f"{LOCAL_FILE}: {e}" for e in lerrs]
+            local = {} if lerrs else ld
+    if local.get("repos_dir"):
+        repos_dir, dir_source = _resolve(shared, local["repos_dir"]), f"repos_dir in {LOCAL_FILE}"
+    elif data.get("repos_dir"):
+        repos_dir, dir_source = _resolve(shared, data["repos_dir"]), "repos_dir in workspace.toml"
+    else:
+        repos_dir, dir_source = _resolve(shared, DEFAULT_REPOS_DIR), f"default {DEFAULT_REPOS_DIR}"
 
     for path in sorted((root / "profiles").glob("*.toml")):
         prof = _read_toml(path, problems)
@@ -165,10 +222,17 @@ def load(root: Path) -> Workspace:
         problems += [f"repos/{path.name}: {e}" for e in errs]
         if errs:
             continue
-        repo_path = Path(rd["path"]).expanduser()
-        if not repo_path.is_absolute():
-            repo_path = (root / repo_path).resolve()
-        repo = Repo(name=path.stem, data=rd, path=repo_path, source=path)
+        local_repo = local.get("repos", {}).get(path.stem, {})
+        if local_repo.get("path"):
+            repo_path, path_source = _resolve(shared, local_repo["path"]), LOCAL_FILE
+        elif rd.get("path"):
+            repo_path, path_source = _resolve(shared, rd["path"]), f"repos/{path.name}"
+        elif rd.get("remote"):
+            repo_path, path_source = repos_dir / path.stem, dir_source
+        else:
+            problems.append(f"repos/{path.name}: needs `remote` (where to get it) or `path` (where it is)")
+            continue
+        repo = Repo(name=path.stem, data=rd, path=repo_path, source=path, path_source=path_source)
         override = repo_path / OVERRIDE_FILE
         if override.is_file():
             od = _read_toml(override, problems)
@@ -181,6 +245,9 @@ def load(root: Path) -> Workspace:
                     repo.override_keys = tuple(k for k in OVERRIDE_KEYS if k in od)
         ws.repos[repo.name] = repo
 
+    for name in local.get("repos", {}):
+        if not (root / "repos" / f"{name}.toml").is_file():
+            problems.append(f"{LOCAL_FILE}: repos.{name} is not a repo of this workspace (no repos/{name}.toml)")
     problems += _cross_checks(ws)
     if problems:
         raise ConfigError(problems)
@@ -207,5 +274,6 @@ def _cross_checks(ws: Workspace) -> list[str]:
             if use["resource"] not in ws.resources:
                 problems.append(f"{where}: resource {use['resource']!r} is not declared in workspace.toml")
         if not repo.path.is_dir():
-            ws.warnings.append(f"{where}: path {repo.path} does not exist")
+            hint = ": run `foreman sync` to clone it" if repo.remote else ""
+            ws.warnings.append(f"{where}: path {repo.path} does not exist{hint}")
     return problems

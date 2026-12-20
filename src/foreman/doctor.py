@@ -10,7 +10,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from . import __version__
+from . import __version__, sync
 from .config import Workspace
 
 MIN_CLAUDE = (2, 1, 234)  # agent view needs 2.1.139; cross-session messaging on native Windows needs 2.1.234
@@ -114,14 +114,18 @@ def run(ws: Workspace | None, claude_json: Path | None = None) -> list[Check]:
                         f"workspace wants {spec}, engine is {__version__}"))
     for name, repo in sorted(ws.repos.items()):
         if not repo.path.is_dir():
-            checks.append(Check("fail", f"repo {name}", f"{repo.path} does not exist"))
+            hint = ": run `foreman sync` to clone it" if repo.remote else ""
+            checks.append(Check("fail", f"repo {name}", f"{repo.path} does not exist{hint}"))
             continue
-        code, out = _run("git", "-C", str(repo.path), "rev-parse", "--show-toplevel")
-        if code != 0:
+        if not sync.is_checkout(repo.path):
             checks.append(Check("fail", f"repo {name}", f"{repo.path} is not a git checkout"))
             continue
+        origin = sync.origin_of(repo.path)
+        if repo.remote and origin and not sync.same_remote(repo.remote, origin):
+            checks.append(Check("warn", f"repo {name}", f"{repo.path} has origin {origin}, but "
+                                f"repos/{name}.toml says {repo.remote}"))
         code, _ = _run("git", "-C", str(repo.path), "rev-parse", "--verify", "--quiet", repo.default_branch)
-        detail = f"{repo.path} on default branch {repo.default_branch!r}"
+        detail = f"{repo.path} (from {repo.path_source}) on default branch {repo.default_branch!r}"
         if code != 0:
             checks.append(Check("warn", f"repo {name}", f"{repo.path}: branch {repo.default_branch!r} not found"))
         else:

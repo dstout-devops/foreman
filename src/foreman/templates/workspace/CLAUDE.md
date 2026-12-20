@@ -12,7 +12,7 @@ injected by the plugin's SessionStart hook). Keep it that way: write state down 
 |---|---|
 | Hard rules, re-read every session | `CONSTRAINTS.md` |
 | Workspace settings, resources, global permissions | `workspace.toml` |
-| One file per coordinated repo: path, caps, tiers, permissions | `repos/<name>.toml` (a repo's own `.foreman/repo.toml` wins for tiers) |
+| One file per coordinated repo: remote, caps, tiers, permissions | `repos/<name>.toml` (a repo's own `.foreman/repo.toml` wins for tiers) |
 | Agent profiles: model, effort, mode, tools, denies, hooks | `profiles/<name>.toml` |
 | Tasks: frontmatter + Brief, Validation, Report, Landed meanwhile | `board/tasks/<id>.md` |
 | The board (generated; never edit) | `board/BOARD.md` |
@@ -42,6 +42,7 @@ injected by the plugin's SessionStart hook). Keep it that way: write state down 
 | Add a repo | `/foreman:onboard` |
 | Bookkeeping against live workers | `foreman reconcile tick` (`watch` to keep it running) |
 | Full tier after merge | `foreman full <repo>` (`--due` to ask; red raises a bisected task) |
+| Clone missing repos, fetch the rest | `foreman sync` (this machine's checkouts: `.foreman/local.toml`) |
 | Health check | `foreman doctor` |
 
 ## Session rhythm

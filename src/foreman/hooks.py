@@ -38,6 +38,10 @@ def _workspace_for(payload: dict):
     for d in (here, *here.parents):
         if (d / "workspace.toml").is_file():
             return d
+        if (d / ".git").exists():
+            # A repository of its own inside the workspace folder (a managed checkout under .foreman/repos, or a
+            # worktree of one): a session there works on that repo, it does not coordinate.
+            return None
     return None
 
 

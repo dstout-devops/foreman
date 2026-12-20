@@ -9,6 +9,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from . import __version__, brief, dispatch, doctor, full, garden, land, ledger, ops, perms, reconcile, tier
+from . import sync as sync_
 from .config import ConfigError, Workspace, find_root, load
 from .tasks import Task, TaskFormatError, parse, parse_text, write
 from .workspace_init import init
@@ -37,7 +38,7 @@ def cmd_init(args) -> int:
     tasks, _ = ledger.lint(ws)
     ledger.write_board(ws, ledger.board(ws, tasks))
     print(f"workspace {name!r} created at {target.resolve()} ({len(created) + 1} files)")
-    print("next: add repos/<name>.toml for each repo, then `foreman doctor`")
+    print("next: add repos/<name>.toml for each repo, then `foreman sync` and `foreman doctor`")
     return 0
 
 
@@ -259,6 +260,22 @@ def cmd_rotate(args) -> int:
     return 0
 
 
+def cmd_sync(args) -> int:
+    ws = _workspace(args)
+    try:
+        results = sync_.sync(ws, args.repos or None, fetch=not args.no_fetch)
+    except ValueError as e:
+        raise UsageError(str(e))
+    if args.json:
+        print(json.dumps([r.as_dict() for r in results], indent=2))
+    else:
+        for r in results:
+            print(r)
+        if not results:
+            print("no repos: add repos/<name>.toml")
+    return 0 if all(r.ok for r in results) else 1
+
+
 def cmd_garden(args) -> int:
     ws = _workspace(args)
     items = garden.run(ws, stale_days=args.stale_days)
@@ -389,6 +406,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("doctor", help="check this machine and workspace")
     s.set_defaults(func=cmd_doctor)
+
+    s = sub.add_parser("sync", help="clone the repos that are missing and fetch the rest (never touches a working tree)")
+    s.add_argument("repos", nargs="*", help="repo names (default: all)")
+    s.add_argument("--no-fetch", action="store_true", dest="no_fetch", help="only clone what is missing")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_sync)
 
     s = sub.add_parser("lint", help="validate config and the task ledger")
     s.set_defaults(func=cmd_lint)

@@ -18,6 +18,10 @@
     "description": {
       "type": "string"
     },
+    "repos_dir": {
+      "type": "string",
+      "minLength": 1
+    },
     "default_profile": {
       "type": "string",
       "minLength": 1

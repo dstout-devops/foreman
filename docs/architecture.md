@@ -64,6 +64,14 @@ claimed needs `writer` and `writes`, working also `branch`, review and landing `
 `--force` overrides. `foreman lint` and the Stop hook compare each task with its committed version and warn on a
 move the table refuses (a hand edit).
 
+## Repos
+A repo is identified by its `remote`, which the workspace commits; where its checkout sits is decided per machine
+(`.foreman/local.toml`, else `<repos_dir>/<name>`, by default under the gitignored `.foreman/repos/`). `foreman
+sync` clones what is missing and fetches the rest, so a clone of the workspace is enough to start: nothing has to be
+laid out by hand first. It only clones and fetches; a working tree is never changed. Workers still need a real
+checkout, which is why a path always resolves; it is simply no longer part of what the workspace says about a repo.
+A managed checkout is new to Claude Code, so `foreman doctor` will report it untrusted until the owner opens it once.
+
 ## Workers
 `foreman dispatch <id>`:
 1. Refuses unless the task is `ready` with `writes`, its dependencies are done, and claiming it keeps the repo's
@@ -144,5 +152,5 @@ with `git bisect run` in that checkout and raises a draft `full-red-<repo>-<sha>
    `/foreman:onboard`, the reviewer and evidence-checker agents, trust checks in `doctor`. **Done in 0.1.2.**
 4. Reconciler and full runner: `reconcile tick|watch`, `full <repo>` (record, bisect, red task), `runs/` in the
    ledger. **Done in 0.1.3.**
-5. Onboard the first workspace.
+5. Onboard the first workspace. Repos by remote, `sync`, `.foreman/local.toml`: **0.1.5.**
 6. Pilot, measured.
