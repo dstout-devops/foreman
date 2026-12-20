@@ -76,14 +76,24 @@ def check(ws: Workspace, task_id: str, fetch: bool = True) -> Check:
     if not branch or _git(repo, "rev-parse", "--verify", "-q", branch).returncode != 0:
         add("error", f"branch {branch!r} does not exist in {repo.path}")
         return c
-    ahead = _git(repo, "rev-list", "--count", f"{c.base}..{branch}").stdout.strip()
+    # A task with a `base` is judged on its own commits; what the base adds lands with it, so say so.
+    own = task.meta.get("base") or c.base
+    if own != c.base:
+        if _git(repo, "rev-parse", "--verify", "-q", own).returncode != 0:
+            add("error", f"base {own!r} does not exist in {repo.path}")
+            return c
+        carried = _git(repo, "rev-list", "--count", f"{c.base}..{own}").stdout.strip()
+        if carried not in ("", "0"):
+            add("warn", f"{branch} also carries {carried} commit(s) of its base {own} that are not on {c.base}: "
+                        "they land with it unless the base lands first")
+    ahead = _git(repo, "rev-list", "--count", f"{own}..{branch}").stdout.strip()
     if ahead in ("", "0"):
-        add("error", f"{branch} has no commits beyond {c.base}")
-    c.paths, _, _ = tier.changed_paths(repo, f"{c.base}...{branch}")
+        add("error", f"{branch} has no commits beyond {own}")
+    c.paths, _, _ = tier.changed_paths(repo, f"{own}...{branch}")
     outside = [p for p in c.paths if not globs.match_any(task.writes, p)]
     for p in outside[:20]:
         add("error", f"changed {p}, outside writes ({', '.join(task.writes)})")
-    c.tier = tier.classify(repo, c.paths, c.base, branch)
+    c.tier = tier.classify(repo, c.paths, own, branch)
     want = task.meta.get("tier")
     if want and TIER_RANK[c.tier.tier] > TIER_RANK[want]:
         add("warn", f"the change needs tier {c.tier.tier!r}, above the planned {want!r}")

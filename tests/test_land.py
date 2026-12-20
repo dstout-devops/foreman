@@ -130,3 +130,16 @@ def test_done_says_when_already_done_or_not_yet_opened(workspace):
 def test_mark_review(workspace):
     working(workspace)
     assert land.mark_review(workspace.load(), "a").status == "review"
+
+
+def test_check_with_a_base_judges_only_the_tasks_commits(workspace):
+    repo = workspace.repo_path
+    branch_with(repo, "feature/x", {"docs/big.md": "base work\n", "Makefile": "x\n"})
+    branch_with(repo, "b", {"src/new.py": "n\n"}, base="feature/x")
+    p = working(workspace)
+    p.write_text(p.read_text(encoding="utf-8").replace('status = "working"', 'status = "working"\nbase = "feature/x"'),
+                 encoding="utf-8")
+    c = land.check(workspace.load(), "a", fetch=False)
+    assert c.ok, [str(f) for f in c.findings]
+    assert c.paths == ["src/new.py"]
+    assert any("carries 1 commit(s) of its base feature/x" in str(f) for f in c.findings)
