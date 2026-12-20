@@ -21,7 +21,7 @@ typo never silently does nothing. Paths in TOML may use forward slashes on Windo
 | `[permissions]` | see Permissions | | added to every worker |
 | `[reconcile]` | `auto_dispatch` (bool, false), `run_full` (bool, false), `interval_s` (int ≥10, 60), `shared_failure_min` (int ≥2, 3) | | what `reconcile tick` may start on its own, how often `watch` ticks, when a repeated error raises a task |
 | `[runner_envs.<name>]` | table; `<name>` matches `^[a-z0-9][a-z0-9-]*$` | | a runner environment: see Runners |
-| `[runners]` | `name_prefix` (string, `fm-<workspace name>`), `image_max_age_d` (int ≥1, 30) | | how runners are named; how old an environment's image may be before `doctor` warns. Read from 0.1.8, used once runners can be started |
+| `[runners]` | `name_prefix` (string, `fm-<workspace name>`), `image_max_age_d` (int ≥1, 30) | | how runners are named (`<prefix>-<env>-<machine>-<random>`, at most 64 characters); how old an environment's image may be before `doctor` warns |
 | `[dispatch]` | `lease_hours` (int, 8), `add_workspace_dir` (bool, true), `plugin_dir`, `claude` (strings) | | worker launch: lease length; give workers the workspace with `--add-dir`; a `--plugin-dir` for workers; the `claude` executable |
 
 `[ledger]` keys and defaults: `tasks = "board/tasks"`, `board = "board/BOARD.md"`, `plans = "plans"`,
@@ -112,9 +112,9 @@ the basename at any depth (`*.md`); `**` spans directories (including none); `*`
 trailing `/` means everything under it; `{a,b}` alternatives expand.
 
 ## Runners
-Self-hosted Actions runners, per repo, on a machine that volunteers. [runners.md](runners.md) is the design; as of
-0.1.8 the configuration is validated, `foreman runners check` and `foreman doctor` report on it, and nothing yet
-starts a runner.
+Self-hosted Actions runners, per repo, on a machine that volunteers. [runners.md](runners.md) is the design. Built so
+far: the configuration and its checks, `runners check`, and `runners build`, `up`, `down`, `status` and `prune`.
+Not yet: `watch` (nothing starts the next runner after a job by itself), `route` and `workflows`.
 
 `[runner_envs.<name>]` in `workspace.toml`, a recipe that names no repo:
 
@@ -127,7 +127,8 @@ starts a runner.
 | `allow_host_docker` | bool | false | must be true for `docker = "socket"` |
 | `cpus` | number > 0 | no limit | CPU limit per runner |
 | `memory` | string, `^[0-9]+[mg]$` | no limit | memory limit per runner, e.g. `"8g"` |
-| `caches` | array of absolute container paths | `[]` | each gets a volume per repo and environment that outlives runners |
+| `caches` | array of absolute container paths | `[]` | each gets a volume per repo and environment that outlives runners. The image should already hold each path, owned by the user jobs run as: a new volume takes its ownership from the image |
+| `command` | array of strings | `["/bin/sh", "-c", "exec ./run.sh --jitconfig \"$RUNNER_JITCONFIG\""]` | what the container runs. The runner's one-job configuration is in the environment variable `RUNNER_JITCONFIG`; the default suits an image whose working directory is the Actions runner's folder |
 | `[runner_envs.<name>.env]` | string → string | | environment variables for the runner's container; not for secrets |
 
 A pool, one entry of `pools` under `[runners]` in `repos/<name>.toml` (the repo needs a `remote`):
@@ -160,7 +161,23 @@ no environment of the repo has: the job would wait for ever; exit 1) or `unreada
 line scan does not guess). For a hosted job a pool can take, it prints the `runs-on` line to use. `foreman lint`
 warns about `unmatched` and `unreadable` jobs in the repos this machine hosts. `foreman doctor`, on a machine that
 hosts, reports the runtime `auto` chose and why, the pools' total against `max_running`, and for each hosted repo
-its visibility and whether `gh` has the admin right a runner needs; a public repo fails without `allow_public`.
+its visibility and whether `gh` has the admin right a runner needs; a public repo fails without `allow_public`;
+and each hosted environment's image: missing fails, older than `image_max_age_d` warns.
+
+The commands that act run only where `.foreman/local.toml` says `host = true`; elsewhere they say so and exit 0.
+
+| Command | Does |
+|---|---|
+| `foreman runners build [env ...]` | builds (`build` set) or pulls each image in this machine's runtime; `wslc` and Docker keep separate images |
+| `foreman runners status [repo ...]` | per pool: wanted, idle, busy, starting, short and why; leftovers `prune` would remove. `--json`. Reads only |
+| `foreman runners up [repo ...]` | one pass. Per hosted repo: refuses it if public without `allow_public` or if `gh` has no admin right; removes exited containers and this machine's offline registrations; starts runners until each pool has `count` or the machine has `max_running`, one per pool in turn; stops idle runners above `count`, newest first. A second pass with nothing changed does nothing. `--dry-run`. Never builds or pulls: a missing image is an error naming `runners build` |
+| `foreman runners down [repo ...]` | removes idle runners' registrations and stops them; a runner with a job is left to finish (`--now` stops it and fails the job); `--volumes` also removes the repo's cache volumes. The repo stays down (a file under `.foreman/run/runners/`) until `runners up <repo>` names it |
+| `foreman runners prune [repo ...]` | removes this machine's offline registrations that have no container here, and containers whose registration is gone. `--dry-run` |
+
+Each runner is one container for one job. For every start, foreman asks the forge through `gh api` for a
+just-in-time configuration and hands it to the container through the child process's environment: it is never on a
+command line, in a file, or printed. A runner's name carries four characters derived from the machine's name, so
+two machines hosting one repo never remove each other's registrations.
 
 ## profiles/&lt;name&gt;.toml
 | Key | Type | Meaning |

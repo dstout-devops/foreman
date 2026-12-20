@@ -100,6 +100,9 @@
         "caches": {
           "$ref": "#/$defs/strings"
         },
+        "command": {
+          "$ref": "#/$defs/strings"
+        },
         "env": {
           "type": "object",
           "additionalProperties": {

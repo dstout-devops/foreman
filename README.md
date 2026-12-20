@@ -48,6 +48,7 @@ foreman lint
 | `foreman commit -m M` | regenerate the board, refuse on lint errors, commit the workspace (`--check`: list uncommitted paths) |
 | `foreman rotate` | commit a rewritten handoff so a fresh coordinator can take over |
 | `foreman runners check [repo ...]` | each workflow job's `runs-on` against the repo's runner pools ([docs/runners.md](docs/runners.md)); reads only |
+| `foreman runners build\|up\|down\|status\|prune` | on a machine that hosts: build images, start the runners the pools want, stop them, report, clean up leftovers |
 | `foreman garden` | report stale tasks, expired leases, orphan worktrees, finished plans; changes nothing |
 | `foreman dispatch <id>` | claim a ready task and start a background worker in its own worktree (`--dry-run` shows the command and any refusal) |
 | `foreman steer <id> "..."` / `foreman stop <id>` | tell a running worker something / stop it (it may only report) |

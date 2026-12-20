@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from importlib.resources import files
 from pathlib import Path
 
-from . import __version__, brief, dispatch, doctor, full, garden, land, ledger, ops, perms, reconcile, runners, tier
+from . import __version__, brief, dispatch, doctor, full, garden, land, ledger, ops, perms, reconcile, runner_ops
+from . import runners, tier
 from . import sync as sync_
 from .config import ConfigError, Workspace, find_root, load
 from .tasks import Task, TaskFormatError, parse, parse_text, write
@@ -297,6 +298,39 @@ def cmd_runners_check(args) -> int:
     return 1 if bad else 0
 
 
+def cmd_runners(args) -> int:
+    ws = _workspace(args)
+    if not runners.host(ws).enabled:
+        print("this machine hosts no runners (no `host = true` under [runners] in .foreman/local.toml)")
+        return 0
+    rt = runner_ops.runtime_for(ws)
+    what = args.runners_cmd
+    if what == "build":
+        results = runner_ops.build(ws, rt, args.envs or None)
+        for name, code in results:
+            print(f"{name}: {'ok' if code == 0 else f'failed (exit {code})'}")
+        if not results:
+            print("no environment to build: no hosted repo has pools")
+        return 0 if all(code == 0 for _, code in results) else 1
+    if what == "status":
+        s = runner_ops.status(ws, rt, names=args.repos or None)
+        print(json.dumps(s, indent=2) if args.json else "\n".join(runner_ops.status_lines(s)))
+        return 0
+    if what == "up":
+        lines, ok = runner_ops.up(ws, rt, names=args.repos or None, dry_run=args.dry_run)
+        for line in lines:
+            print(line)
+        return 0 if ok else 1
+    if what == "down":
+        lines = runner_ops.down(ws, rt, names=args.repos or None, now=args.now, volumes=args.volumes)
+    else:
+        lines = runner_ops.prune(ws, rt, names=args.repos or None, dry_run=args.dry_run)
+        lines = lines or ["nothing to prune"]
+    for line in lines:
+        print(line)
+    return 0
+
+
 def cmd_garden(args) -> int:
     ws = _workspace(args)
     items = garden.run(ws, stale_days=args.stale_days)
@@ -519,6 +553,26 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("repos", nargs="*", help="repos to check (default: every repo with pools)")
     t.add_argument("--json", action="store_true")
     t.set_defaults(func=cmd_runners_check)
+    t = nsub.add_parser("build", help="build or pull each environment's image in this machine's runtime")
+    t.add_argument("envs", nargs="*", help="environments (default: those the hosted repos' pools use)")
+    t.set_defaults(func=cmd_runners)
+    t = nsub.add_parser("status", help="per pool: wanted, idle, busy, short and why (reads only)")
+    t.add_argument("repos", nargs="*")
+    t.add_argument("--json", action="store_true")
+    t.set_defaults(func=cmd_runners)
+    t = nsub.add_parser("up", help="one pass: start the runners the pools want, stop idle ones above count")
+    t.add_argument("repos", nargs="*", help="repos (default: every hosted repo not taken down); naming one ends its down")
+    t.add_argument("--dry-run", action="store_true", help="print what would start and stop")
+    t.set_defaults(func=cmd_runners)
+    t = nsub.add_parser("down", help="stop idle runners and remove their registrations; up skips the repo until named")
+    t.add_argument("repos", nargs="*")
+    t.add_argument("--now", action="store_true", help="also stop runners that have a job (the job fails)")
+    t.add_argument("--volumes", action="store_true", help="also remove the repo's cache volumes")
+    t.set_defaults(func=cmd_runners)
+    t = nsub.add_parser("prune", help="remove offline registrations and containers that lost theirs")
+    t.add_argument("repos", nargs="*")
+    t.add_argument("--dry-run", action="store_true")
+    t.set_defaults(func=cmd_runners)
 
     s = sub.add_parser("garden", help="report stale tasks, leases, orphan worktrees, finished plans (changes nothing)")
     s.add_argument("--stale-days", type=int, default=garden.STALE_DAYS, dest="stale_days")
@@ -590,7 +644,7 @@ def main(argv: list[str] | None = None) -> int:
         for p in e.problems:
             print(f"  {p}", file=sys.stderr)
         return 2
-    except (UsageError, ops.OpError, dispatch.DispatchError, land.LandError, full.FullError, FileExistsError, TaskFormatError, RuntimeError) as e:
+    except (UsageError, ops.OpError, dispatch.DispatchError, land.LandError, full.FullError, runner_ops.RunnerError, FileExistsError, TaskFormatError, RuntimeError) as e:
         print(f"foreman: {e}", file=sys.stderr)
         return 2
 

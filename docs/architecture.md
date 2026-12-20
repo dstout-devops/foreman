@@ -157,5 +157,6 @@ with `git bisect run` in that checkout and raises a draft `full-red-<repo>-<sha>
 5. Onboard the first workspace. Repos by remote, `sync`, `.foreman/local.toml`: **0.1.5.**
 6. Pilot, measured.
 7. Self-hosted Actions runners per repo, on a machine that volunteers ([runners.md](runners.md)). Configuration,
-   its checks in `lint` and `doctor`, and `runners check`: **0.1.8.** Starting, stopping and routing runners: not
-   built.
+   its checks in `lint` and `doctor`, and `runners check`: **0.1.8.** `runners build`, `up`, `down`, `status`,
+   `prune` over `wslc` or Docker: **0.1.10.** Keeping pools filled (`watch`), routing and the workflow pull
+   request: not built.
