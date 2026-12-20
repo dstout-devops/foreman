@@ -1,8 +1,9 @@
 # Self-hosted runners (proposal)
 
-**Status: partly built.** Since 0.1.8 the configuration keys are validated, `foreman runners check` exists, and
-`lint` and `doctor` make the checks marked *(0.1.8)* below; [config.md](config.md) is the reference for what is
-built. Nothing yet builds an image, starts or stops a runner, or touches a repository. The owner answered the open
+**Status: partly built.** 0.1.8: the configuration keys, `foreman runners check`, and the `lint` and `doctor`
+checks marked *(0.1.8)*. 0.1.9: `runners build`, `status`, `up`, `down` and `prune` over `wslc` or Docker, and
+`doctor`'s image check. Not built: `watch` and the pass in `reconcile watch`, `route`, `workflows`.
+[config.md](config.md) is the reference for what is built; where it and this document differ, it is right. The owner answered the open
 questions on 2026-12-20; section 8 records the answers and what is still to verify.
 
 The aim: a repo keeps using GitHub Actions (workflows, checks on pull requests, the Actions tab), while the jobs run
@@ -180,8 +181,15 @@ It is idempotent: a second run with nothing changed does nothing, and two runs a
 runner too many, which the next pass stops while idle. A missing image is an error naming `runners build`; `up`
 never builds or pulls, so it stays fast and never downloads anything unasked.
 
-That a repo is `down` is remembered without a state file: `down` leaves one stopped, labelled placeholder
-container per repo (`foreman.paused=true`), and `up <repo>` by name removes it.
+That a repo is `down` is the one thing kept on disk: a file `.foreman/run/runners/<repo>.down`, on this machine
+only, which `up <repo>` by name removes. (An earlier draft kept it as a stopped placeholder container; a file is
+plainer and survives a change of runtime.)
+
+As built in 0.1.9, a runner's name is `<prefix>-<env>-<machine>-<8 random hex>`, where `<machine>` is four
+characters derived from the machine's name: `up` and `prune` remove only registrations carrying their own
+machine's, so two hosts of one repo cannot remove each other's runner in the seconds before it comes online. `up`
+removes an idle runner by deleting its registration first and stopping the container only if the forge agreed,
+which it does not for a runner that has just taken a job.
 
 **`foreman reconcile watch`** runs the same pass each tick when this machine hosts, so one terminal keeps both
 workers and runners going (decision 4).
@@ -456,11 +464,14 @@ Answered by the owner on 2026-12-20. "As proposed" means the answer was this doc
 
 ### To verify before building
 Not decisions: facts this document could not settle, each of which can change a detail above.
-- **`wslc`**: seen in its help at version 3.0.5 (2026-12-20): labels, a list filter, CPU and memory limits,
-  volumes, environment, removal on exit; no privileged containers, which is why 0.1.8 sends a machine hosting a
-  `dind` environment to Docker. Still to try for real: filtering by label, named volumes across containers, and
-  passing environment without a command line.
-- **The just-in-time endpoint** for a repository: its exact path and the permission `gh`'s login needs.
+- **`wslc`**: tried at version 3.0.5 (2026-12-20) with a throwaway container: labels and filtering by them,
+  CPU and memory limits, named volumes, environment taken from the calling process by name, removal on exit, and
+  JSON listings shaped like Docker's all work, so one command set serves both runtimes. `--privileged` is refused,
+  which is why a machine hosting a `dind` environment goes to Docker.
+- **The just-in-time endpoint**: confirmed in the forge's documentation as `POST
+  /repos/{owner}/{repo}/actions/runners/generate-jitconfig` (`name`, `runner_group_id`, `labels`; admin on the
+  repo, `repo` scope). Not yet called for real: whether it adds `self-hosted` itself is unstated, so foreman sends
+  it; and that the default `command` starts the runner in a given image is untried until a first real runner.
 - **Billing** for self-hosted minutes in private repositories, on GitHub's billing page, on the day.
 - **The runner image**: what the bare Actions runner image contains (`git`, a compiler), so the workspace's
   Dockerfile adds only what is missing.

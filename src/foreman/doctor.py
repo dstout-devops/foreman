@@ -10,7 +10,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from . import __version__, runners, sync
+from . import __version__, runner_ops, runners, sync
 from .config import Workspace
 
 MIN_CLAUDE = (2, 1, 234)  # agent view needs 2.1.139; cross-session messaging on native Windows needs 2.1.234
@@ -140,4 +140,11 @@ def run(ws: Workspace | None, claude_json: Path | None = None) -> list[Check]:
         if repo.path.is_dir():
             checks.append(trust_check(f"trust {name}", repo.path, trusted, "background workers start there"))
     checks += [Check(*line) for line in runners.doctor(ws, _run, shutil.which)]
+    if runners.hosted_repos(ws):
+        try:
+            rt = runner_ops.runtime_for(ws, lambda cmd, env=None: _run(*cmd), shutil.which)
+        except runner_ops.RunnerError:
+            rt = None  # the runtime line above already says why
+        if rt is not None:
+            checks += [Check(*line) for line in runner_ops.image_checks(ws, rt)]
     return checks
