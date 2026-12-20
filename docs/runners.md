@@ -1,7 +1,7 @@
 # Self-hosted runners (proposal)
 
 **Status: partly built.** 0.1.8: the configuration keys, `foreman runners check`, and the `lint` and `doctor`
-checks marked *(0.1.8)*. 0.1.9: `runners build`, `status`, `up`, `down` and `prune` over `wslc` or Docker, and
+checks marked *(0.1.8)*. 0.1.10: `runners build`, `status`, `up`, `down` and `prune` over `wslc` or Docker, and
 `doctor`'s image check. Not built: `watch` and the pass in `reconcile watch`, `route`, `workflows`.
 [config.md](config.md) is the reference for what is built; where it and this document differ, it is right. The owner answered the open
 questions on 2026-12-20; section 8 records the answers and what is still to verify.
@@ -185,7 +185,7 @@ That a repo is `down` is the one thing kept on disk: a file `.foreman/run/runner
 only, which `up <repo>` by name removes. (An earlier draft kept it as a stopped placeholder container; a file is
 plainer and survives a change of runtime.)
 
-As built in 0.1.9, a runner's name is `<prefix>-<env>-<machine>-<8 random hex>`, where `<machine>` is four
+As built in 0.1.10, a runner's name is `<prefix>-<env>-<machine>-<8 random hex>`, where `<machine>` is four
 characters derived from the machine's name: `up` and `prune` remove only registrations carrying their own
 machine's, so two hosts of one repo cannot remove each other's runner in the seconds before it comes online. `up`
 removes an idle runner by deleting its registration first and stopping the container only if the forge agreed,
