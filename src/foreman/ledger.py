@@ -93,8 +93,30 @@ def lint(ws: Workspace, now: datetime | None = None) -> tuple[list[Task], list[F
     return tasks, findings
 
 
+def _depends_on(task: Task, other: str, by_id: dict[str, Task]) -> bool:
+    """Whether `task` depends on `other`, directly or through other tasks (cycle-safe)."""
+    seen: set[str] = set()
+    todo = list(task.meta.get("depends_on", []))
+    while todo:
+        dep = todo.pop()
+        if dep == other:
+            return True
+        if dep in seen or dep not in by_id:
+            continue
+        seen.add(dep)
+        todo.extend(by_id[dep].meta.get("depends_on", []))
+    return False
+
+
+def _chained(a: Task, b: Task, by_id: dict[str, Task]) -> bool:
+    return _depends_on(a, b.id, by_id) or _depends_on(b, a.id, by_id)
+
+
 def _concurrency(ws: Workspace, tasks: list[Task]) -> list[Finding]:
     findings: list[Finding] = []
+    by_id: dict[str, Task] = {}
+    for t in tasks:
+        by_id.setdefault(t.id, t)
     for name, repo in ws.repos.items():
         writing = [t for t in tasks if t.repo == name and t.status in WRITING]
         if len(writing) > repo.max_writers:
@@ -104,6 +126,8 @@ def _concurrency(ws: Workspace, tasks: list[Task]) -> list[Finding]:
         flight = [t for t in tasks if t.repo == name and t.status in IN_FLIGHT]
         for i, a in enumerate(flight):
             for b in flight[i + 1:]:
+                if _chained(a, b, by_id):
+                    continue  # ordered by depends_on: the later one lands after, and lint warns while it runs early
                 clash = [(x, y) for x in a.writes for y in b.writes if globs.may_overlap(x, y)]
                 if clash:
                     x, y = clash[0]
