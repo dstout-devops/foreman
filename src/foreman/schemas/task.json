@@ -59,6 +59,9 @@
     "depends_on": {
       "$ref": "common#/$defs/strings"
     },
+    "base": {
+      "type": "string"
+    },
     "plan": {
       "type": "string"
     },

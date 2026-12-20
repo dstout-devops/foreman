@@ -238,17 +238,47 @@ def worker_stop(payload: dict, ctx: WorkerCtx) -> int:
                   "results (or say why none ran). Then end again with `REPORT` and the full Report.")
 
 
+def worker_worktree_create(payload: dict, ctx: WorkerCtx) -> int:
+    """WorktreeCreate, only in the settings of a task with a `base`: Claude Code's own `worktree.baseRef` takes only
+    "fresh" or "head", so this hook makes the worktree itself. The task's worktree branches from the task's `base`;
+    any other (a subagent's) from the HEAD of the session it was asked from. It prints the path, as the hook must."""
+    import subprocess
+    repo = ctx.ws.repos[ctx.task.repo]
+    name = payload.get("name") or ctx.task.id
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or ".." in name:
+        print(f"foreman: refusing worktree name {name!r}", file=sys.stderr)
+        return 1
+    path = repo.path / ".claude" / "worktrees" / name
+    if name == ctx.task.id:
+        base = ctx.task.meta.get("base") or "HEAD"
+        where = repo.path
+    else:
+        base, where = "HEAD", Path(payload.get("cwd") or repo.path)
+    sha = subprocess.run(["git", "-C", str(where), "rev-parse", "--verify", "-q", f"{base}^{{commit}}"],
+                         capture_output=True, text=True, encoding="utf-8")
+    if sha.returncode != 0:
+        print(f"foreman: base {base!r} is not a commit in {where}", file=sys.stderr)
+        return 1
+    out = subprocess.run(["git", "-C", str(repo.path), "worktree", "add", "-b", f"worktree-{name}", str(path),
+                          sha.stdout.strip()], capture_output=True, text=True, encoding="utf-8")
+    if out.returncode != 0:
+        print(f"foreman: git worktree add failed: {(out.stderr or out.stdout).strip()[:400]}", file=sys.stderr)
+        return 1
+    print(path.as_posix())
+    return 0
+
+
 def _block(reason: str) -> int:
     _emit({"decision": "block", "reason": reason})
     return 0
 
 
 WORKER_HANDLERS = {"worker-pre-tool": worker_pre_tool, "worker-post-tool": worker_post_tool,
-                   "worker-stop": worker_stop}
+                   "worker-stop": worker_stop, "worker-worktree-create": worker_worktree_create}
 
 
-def worker_hooks(python: str, workspace: Path, task_id: str, hooks_on: list[str]) -> dict:
-    """The `hooks` block of a worker's settings file."""
+def worker_hooks(python: str, workspace: Path, task_id: str, hooks_on: list[str], base: str | None = None) -> dict:
+    """The `hooks` block of a worker's settings file. With a `base`, a WorktreeCreate hook branches from it."""
     def cmd(event: str) -> dict:
         return {"type": "command", "command": python, "timeout": 20,
                 "args": ["-m", "foreman.hooks", event, str(workspace), task_id, ",".join(hooks_on)]}
@@ -257,6 +287,8 @@ def worker_hooks(python: str, workspace: Path, task_id: str, hooks_on: list[str]
         out["PostToolUse"] = [{"matcher": "*", "hooks": [cmd("worker-post-tool")]}]
     if "report-check" in hooks_on:
         out["Stop"] = [{"hooks": [cmd("worker-stop")]}]
+    if base:
+        out["WorktreeCreate"] = [{"hooks": [{**cmd("worker-worktree-create"), "timeout": 120}]}]
     if not ({"kill-switch", "write-scope"} & set(hooks_on)):
         # The task-file guard still needs PreToolUse, but only on edits.
         out["PreToolUse"][0]["matcher"] = "|".join(EDIT_TOOLS)

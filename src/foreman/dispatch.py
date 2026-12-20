@@ -81,6 +81,12 @@ def check(ws: Workspace, task: Task) -> list[ledger.Finding]:
         problems.append(ledger.Finding("error", task.id, f"status is {task.status!r}; only ready tasks dispatch"))
     if not task.writes:
         problems.append(ledger.Finding("error", task.id, "no `writes`: say which paths the worker may change"))
+    base = task.meta.get("base")
+    if base and task.repo in ws.repos:
+        found = subprocess.run(["git", "-C", str(ws.repos[task.repo].path), "rev-parse", "--verify", "-q",
+                                f"{base}^{{commit}}"], capture_output=True, text=True)
+        if found.returncode != 0:
+            problems.append(ledger.Finding("error", task.id, f"base {base!r} is not a commit in {task.repo}"))
     tasks, _ = ledger.lint(ws)
     by_id = {t.id: t for t in tasks}
     for dep in task.meta.get("depends_on", []):
@@ -109,9 +115,11 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None) -> Plan:
     prof = ws.resolved_profile(profile)
     settings = perms.worker_settings(ws, task.repo, profile, task.id)
     settings["env"]["FOREMAN_RUN_DIR"] = str(run_dir(ws, task.id))
-    settings["hooks"] = hooks.worker_hooks(sys.executable, ws.root, task.id, prof.get("hooks", []))
+    base = task.meta.get("base")
+    settings["hooks"] = hooks.worker_hooks(sys.executable, ws.root, task.id, prof.get("hooks", []), base)
     # Branch from the remote default branch whatever the owner's own setting is (Claude Code's default, "fresh");
-    # repos with no remote fall back to the main checkout's HEAD.
+    # repos with no remote fall back to the main checkout's HEAD. A task's `base` overrides it through the
+    # WorktreeCreate hook above, since baseRef takes no branch name.
     settings["worktree"] = {"baseRef": "fresh"}
     cfg = ws.data.get("dispatch", {})
     now = now or datetime.now(timezone.utc)
@@ -126,6 +134,9 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None) -> Plan:
         tier_hint = f"run `foreman tier {task.repo}` in the workspace if unsure; default {repo.tiers.get('unknown', 'fast')}"
     prompt = PROMPT.format(task_file=path.as_posix(), task_id=task.id, repo=task.repo,
                            writes=", ".join(task.writes) or "(none)", tier_hint=tier_hint)
+    if base:
+        prompt += (f"\n\nYour branch starts from `{base}`, not the default branch: work from there and do not merge "
+                   "or rebase onto the default branch; landing brings it up to date.")
 
     argv = [cfg.get("claude", "claude"), "--bg", "--name", name, "--worktree", task.id,
             "--settings", str(settings_path)]

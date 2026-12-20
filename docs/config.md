@@ -136,6 +136,7 @@ a worker would be started with.
 | `depends_on` | task ids |
 | `tier` | the tier the change is expected to need |
 | `profile` | overrides the repo's profile |
+| `base` | a ref (branch, tag, commit) the worker's worktree branches from instead of the default branch; dispatch gives the worker a WorktreeCreate hook for it, and `land check` judges scope and tier on the commits after it |
 | `writer`, `session`, `lease_until`, `branch`, `worktree` | set by `foreman dispatch` |
 | `pr` | set by `foreman land open` |
 | `plan` | path of the plan it belongs to |

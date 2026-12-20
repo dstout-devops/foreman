@@ -109,3 +109,46 @@ def test_worker_hook_as_a_process(workspace, tmp_path):
     out = subprocess.run([spec["command"], *spec["args"]], input=json.dumps(edit(wt / "README.md")),
                          capture_output=True, text=True)
     assert out.returncode == 0 and json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def _create(workspace, payload):
+    import io
+    import contextlib
+    from foreman import hooks
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = hooks.main(["worker-worktree-create", str(workspace.root), "a", ""], stdin=io.StringIO(json.dumps(payload)))
+    return code, out.getvalue().strip().splitlines()
+
+
+def test_worktree_create_branches_from_the_task_base(workspace):
+    from tests.conftest import git
+    repo = workspace.repo_path
+    git(repo, "checkout", "-q", "-b", "feature/x")
+    (repo / "src" / "x.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "x")
+    git(repo, "checkout", "-q", "main")
+    workspace.task("a", status="claimed", writes=["src/**"], base="feature/x")
+    code, lines = _create(workspace, {"name": "a", "cwd": str(repo)})
+    assert code == 0
+    path = repo / ".claude" / "worktrees" / "a"
+    assert lines[-1] == path.as_posix() and (path / "src" / "x.py").is_file()
+    assert git(path, "branch", "--show-current").strip() == "worktree-a"
+    assert git(path, "rev-parse", "HEAD") == git(repo, "rev-parse", "feature/x")
+
+
+def test_worktree_create_other_names_branch_from_the_callers_head(workspace):
+    from tests.conftest import git
+    repo = workspace.repo_path
+    git(repo, "branch", "feature/x")
+    workspace.task("a", status="claimed", writes=["src/**"], base="feature/x")
+    code, lines = _create(workspace, {"name": "agent-1", "cwd": str(repo)})
+    assert code == 0 and lines[-1].endswith("/.claude/worktrees/agent-1")
+    assert git(repo / ".claude" / "worktrees" / "agent-1", "rev-parse", "HEAD") == git(repo, "rev-parse", "main")
+
+
+def test_worktree_create_refuses_bad_names_and_bases(workspace):
+    workspace.task("a", status="claimed", writes=["src/**"], base="nope")
+    assert _create(workspace, {"name": "a", "cwd": str(workspace.repo_path)})[0] == 1
+    assert _create(workspace, {"name": "../escape", "cwd": str(workspace.repo_path)})[0] == 1

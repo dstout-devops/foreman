@@ -110,3 +110,25 @@ def test_dispatch_refuses_an_existing_branch(workspace):
 def test_settings_pin_the_worktree_base(workspace):
     ready(workspace)
     assert dispatch.plan(workspace.load(), "a").settings["worktree"] == {"baseRef": "fresh"}
+
+
+def test_a_base_adds_a_worktree_create_hook_and_says_so(workspace):
+    from tests.conftest import git
+    git(workspace.repo_path, "branch", "feature/x")
+    ready(workspace, base="feature/x")
+    p = dispatch.plan(workspace.load(), "a")
+    assert not p.findings
+    hook = p.settings["hooks"]["WorktreeCreate"][0]["hooks"][0]
+    assert hook["args"][:3] == ["-m", "foreman.hooks", "worker-worktree-create"] and hook["args"][4] == "a"
+    assert "starts from `feature/x`" in p.argv[-1]
+
+
+def test_no_base_no_worktree_create_hook(workspace):
+    ready(workspace)
+    assert "WorktreeCreate" not in dispatch.plan(workspace.load(), "a").settings["hooks"]
+
+
+def test_a_missing_base_refuses(workspace):
+    ready(workspace, base="no-such-branch")
+    msgs = "\n".join(str(f) for f in dispatch.plan(workspace.load(), "a").findings)
+    assert "base 'no-such-branch' is not a commit" in msgs
