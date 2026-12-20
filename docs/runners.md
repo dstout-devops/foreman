@@ -472,7 +472,10 @@ Not decisions: facts this document could not settle, each of which can change a 
   /repos/{owner}/{repo}/actions/runners/generate-jitconfig` (`name`, `runner_group_id`, `labels`; admin on the
   repo, `repo` scope). Not yet called for real: whether it adds `self-hosted` itself is unstated, so foreman sends
   it; and that the default `command` starts the runner in a given image is untried until a first real runner.
-- **Billing** for self-hosted minutes in private repositories, on GitHub's billing page, on the day.
+- **Billing**: read on the forge's billing pages on 2026-12-20. Self-hosted runner usage is listed as free and as
+  not reducing the plan's included usage. The per-minute charge announced for self-hosted runners in private
+  repositories (December 2025) is still marked postponed, with no new date; it is neither in effect nor withdrawn,
+  so this is worth reading again before relying on the saving.
 - **The runner image**: what the bare Actions runner image contains (`git`, a compiler), so the workspace's
   Dockerfile adds only what is missing.
 - **Fork pull request settings**: which of them the API lets `doctor` read.
