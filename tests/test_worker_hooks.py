@@ -152,3 +152,20 @@ def test_worktree_create_refuses_bad_names_and_bases(workspace):
     workspace.task("a", status="claimed", writes=["src/**"], base="nope")
     assert _create(workspace, {"name": "a", "cwd": str(workspace.repo_path)})[0] == 1
     assert _create(workspace, {"name": "../escape", "cwd": str(workspace.repo_path)})[0] == 1
+
+
+def test_worktree_create_a_later_round_branches_from_the_previous_round(workspace):
+    from tests.conftest import git
+    repo = workspace.repo_path
+    git(repo, "checkout", "-q", "-b", "worktree-a")
+    (repo / "src" / "r1.py").write_text("r = 1\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "round 1")
+    git(repo, "checkout", "-q", "main")
+    wt = (repo / ".claude" / "worktrees" / "a-r2").as_posix()
+    workspace.task("a", status="claimed", writes=["src/**"], base="main", worktree=wt,
+                   branch="worktree-a-r2", previous_branches=["worktree-a"])
+    code, lines = _create(workspace, {"name": "a-r2", "cwd": str(repo)})
+    assert code == 0 and lines[-1] == wt
+    assert git(repo / ".claude" / "worktrees" / "a-r2", "branch", "--show-current").strip() == "worktree-a-r2"
+    assert git(repo / ".claude" / "worktrees" / "a-r2", "rev-parse", "HEAD") == git(repo, "rev-parse", "worktree-a")

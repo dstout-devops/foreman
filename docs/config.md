@@ -230,6 +230,7 @@ a worker would be started with.
 | `tier` | the tier the change is expected to need |
 | `profile` | overrides the repo's profile |
 | `base` | a ref (branch, tag, commit) the worker's worktree branches from instead of the default branch; dispatch gives the worker a WorktreeCreate hook for it, and `land check` judges scope and tier on the commits after it |
+| `round`, `previous_branches` | set by `foreman dispatch --again`, never by hand: the round the current worker is on (2 and up) and the earlier rounds' branches, oldest first. The newest is the base of the current round's branch; `base` stays what landing judges scope from |
 | `writer`, `session`, `lease_until`, `branch`, `worktree` | set by `foreman dispatch` |
 | `pr` | set by `foreman land open` |
 | `plan` | path of the plan it belongs to |

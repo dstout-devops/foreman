@@ -39,7 +39,7 @@ foreman lint
 | `foreman lint` | validate config and the ledger: schemas, unknown repos and profiles, overlapping writes, caps, resources, leases |
 | `foreman board [--check]` | regenerate `board/BOARD.md` (or test that it is current) |
 | `foreman brief` | what a fresh coordinator needs: constraints, board, handoff, active plans |
-| `foreman tier <repo> [base..head]` | the gate tier a change needs, the deciding paths and rules |
+| `foreman tier <repo> [base..head]` | the gate tier a change needs, the deciding paths and rules. It reads HEAD and the working tree in the checkout it is called from when that is one of the repo's worktrees (else the calling worker's worktree, else the main checkout); `--at <dir>` names one |
 | `foreman explain <task>` | a worker's merged permissions and env, with the layer each came from (`--json`: the settings file) |
 | `foreman task new <id> --repo R --title T` | a draft task from the template |
 | `foreman task set <id> --status S` | change a task; transitions and required fields are checked (`--set k=v`, `--force`) |
@@ -53,7 +53,7 @@ foreman lint
 | `foreman runners route <repo> local\|hosted` | point a pool's jobs at local runners or back at the hosted one, by a repository variable; changes it only with `--yes` |
 | `foreman runners workflows <repo>` | prepare the `runs-on` change on branch `foreman/runners`; `--open` pushes it and opens a pull request (never merges) |
 | `foreman garden` | report stale tasks, expired leases, orphan worktrees, finished plans; changes nothing |
-| `foreman dispatch <id>` | claim a ready task and start a background worker in its own worktree (`--dry-run` shows the command and any refusal) |
+| `foreman dispatch <id>` | claim a ready task and start a background worker in its own worktree (`--dry-run` shows the command and any refusal). `--again` continues a blocked, working or review task whose worker has ended: a new round on a new worktree and branch cut from the task's current branch; it refuses while the previous worker still runs |
 | `foreman steer <id> "..."` / `foreman stop <id>` | tell a running worker something / stop it (it may only report) |
 | `foreman reconcile tick\|watch` | bookkeeping against live sessions: leases, finished or stuck workers, shared failures, due full runs, board, commit (`--dispatch`, `--run-full` to act) |
 | `foreman full <repo>` | run the full tier in its dedicated checkout; record it in `runs/`; a red run bisects and raises a task (`--due`, `--ref`, `--create`) |

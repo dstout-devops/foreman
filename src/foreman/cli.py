@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from importlib.resources import files
@@ -100,6 +101,16 @@ def cmd_brief(args) -> int:
     return 0
 
 
+def _task_worktree(ws: Workspace, repo: str) -> str | None:
+    """The worktree of the worker this command runs for (FOREMAN_TASK), when that task is in `repo`."""
+    task_id = os.environ.get("FOREMAN_TASK")
+    path = ws.ledger_path("tasks") / f"{task_id}.md" if task_id else None
+    if not path or not path.is_file():
+        return None
+    task = parse(path)
+    return task.meta.get("worktree") if task.repo == repo else None
+
+
 def cmd_tier(args) -> int:
     ws = _workspace(args)
     if args.repo not in ws.repos:
@@ -108,7 +119,12 @@ def cmd_tier(args) -> int:
     if args.paths:
         paths, base, head = args.paths, repo.default_branch, "HEAD"
     else:
-        paths, base, head = tier.changed_paths(repo, args.rev)
+        at = Path(args.at) if args.at else tier.checkout_for(repo, Path.cwd(), _task_worktree(ws, args.repo))
+        if args.at and not tier.is_worktree_of(repo, at):
+            raise UsageError(f"{at} is not a checkout of {args.repo} ({repo.path})")
+        paths, base, head = tier.changed_paths(repo, args.rev, at)
+        if at != repo.path and not args.json:
+            print(f"(read in {at})")
     result = tier.classify(repo, paths, base, head)
     if args.json:
         print(json.dumps(result.as_dict(), indent=2))
@@ -363,7 +379,7 @@ def cmd_garden(args) -> int:
 def cmd_dispatch(args) -> int:
     ws = _workspace(args)
     if args.dry_run:
-        p = dispatch.plan(ws, args.id)
+        p = dispatch.plan(ws, args.id, again=args.again)
         if args.json:
             print(json.dumps({**p.as_dict(), "findings": [str(f) for f in p.findings]}, indent=2))
         else:
@@ -375,7 +391,7 @@ def cmd_dispatch(args) -> int:
                 print(f"  {f}")
             print("would dispatch" if not any(f.level == "error" for f in p.findings) else "would refuse")
         return 1 if any(f.level == "error" for f in p.findings) else 0
-    p = dispatch.dispatch(ws, args.id, commit=not args.no_commit)
+    p = dispatch.dispatch(ws, args.id, commit=not args.no_commit, again=args.again)
     print(f"{p.task.id}: working in background session {p.task.meta.get('session')} ({p.session_name})")
     print(f"  worktree {p.worktree} on {p.branch}; follow with `claude logs {p.session_name}`")
     return 0
@@ -499,7 +515,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("tier", help="which gate tier a change needs")
     s.add_argument("repo")
     s.add_argument("rev", nargs="?", help="base..head, base...head or base (default: the working tree)")
-    s.add_argument("--paths", nargs="+", help="classify these repo-relative paths instead of a diff")
+    s.add_argument("--paths", nargs="+", action="extend", help="classify these repo-relative paths instead of a diff")
+    s.add_argument("--at", help="read HEAD and the working tree in this checkout of the repo (default: the current "
+                                "directory if it is one, else the calling worker's worktree, else the main checkout)")
     s.add_argument("--json", action="store_true")
     s.add_argument("-v", "--verbose", action="store_true", help="list every path")
     s.set_defaults(func=cmd_tier)
@@ -517,8 +535,8 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("id")
     t.add_argument("--repo", required=True)
     t.add_argument("--title", required=True)
-    t.add_argument("--writes", nargs="*")
-    t.add_argument("--depends-on", nargs="*", dest="depends_on")
+    t.add_argument("--writes", nargs="*", action="extend")
+    t.add_argument("--depends-on", nargs="*", action="extend", dest="depends_on")
     t.add_argument("--tier", choices=["lint", "fast", "seam", "full"])
     t.set_defaults(func=cmd_task_new)
 
@@ -526,8 +544,8 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("id")
     t.add_argument("--status", choices=list(ops.TRANSITIONS))
     t.add_argument("--blocked-on", dest="blocked_on")
-    t.add_argument("--set", nargs="+", metavar="KEY=VALUE", help="fields; lists are comma separated")
-    t.add_argument("--unset", nargs="+", metavar="KEY")
+    t.add_argument("--set", nargs="+", action="extend", metavar="KEY=VALUE", help="fields; lists are comma separated")
+    t.add_argument("--unset", nargs="+", action="extend", metavar="KEY")
     t.add_argument("--force", action="store_true", help="allow a transition or missing field the rules refuse")
     t.set_defaults(func=cmd_task_set)
 
@@ -547,8 +565,8 @@ def build_parser() -> argparse.ArgumentParser:
     t = dsub.add_parser("new", help="a new decision record (decisions/YYYY-MM-DD-<slug>.md)")
     t.add_argument("slug")
     t.add_argument("--title", required=True)
-    t.add_argument("--supersedes", nargs="+", metavar="DECISION", help="earlier decisions (file stems) it replaces")
-    t.add_argument("--repos", nargs="+")
+    t.add_argument("--supersedes", nargs="+", action="extend", metavar="DECISION", help="earlier decisions (file stems) it replaces")
+    t.add_argument("--repos", nargs="+", action="extend")
     t.set_defaults(func=cmd_decision_new)
 
     s = sub.add_parser("commit", help="regenerate the board, lint, and commit the workspace")
@@ -617,6 +635,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dry-run", action="store_true", dest="dry_run", help="show what would run; change nothing")
     s.add_argument("--json", action="store_true")
     s.add_argument("--no-commit", action="store_true", dest="no_commit")
+    s.add_argument("--again", action="store_true",
+                   help="continue a blocked, working or review task whose worker has ended: a new round on a new "
+                        "worktree and branch cut from the task's current branch")
     s.set_defaults(func=cmd_dispatch)
 
     s = sub.add_parser("steer", help="tell a running worker something (it sees it after its next tool call)")

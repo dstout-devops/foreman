@@ -249,8 +249,11 @@ def worker_worktree_create(payload: dict, ctx: WorkerCtx) -> int:
         print(f"foreman: refusing worktree name {name!r}", file=sys.stderr)
         return 1
     path = repo.path / ".claude" / "worktrees" / name
-    if name == ctx.task.id:
-        base = ctx.task.meta.get("base") or "HEAD"
+    own = Path(ctx.task.meta["worktree"]).name if ctx.task.meta.get("worktree") else ctx.task.id
+    if name in (ctx.task.id, own):
+        # A later round (`dispatch --again`) is cut from the previous round's branch, else from the task's base.
+        prev = (ctx.task.meta.get("previous_branches") or [None])[-1] if name != ctx.task.id else None
+        base = prev or ctx.task.meta.get("base") or "HEAD"
         where = repo.path
     else:
         base, where = "HEAD", Path(payload.get("cwd") or repo.path)
