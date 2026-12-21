@@ -366,8 +366,9 @@ def test_pass_lines_is_silent_where_nothing_is_hosted_and_survives_a_dead_runtim
     assert runner_ops.pass_lines(host.load(), None, no_runtime) == []
 
 
-def test_reconcile_watch_carries_the_runner_pass(git_ws):
+def test_reconcile_watch_carries_the_runner_pass(git_ws, monkeypatch):
     from foreman import reconcile
+    monkeypatch.setattr(reconcile, "list_agents", lambda claude="claude": [])  # no Claude Code needed to test this
     stop = git_ws.root / "STOP"
     said, n = [], []
 

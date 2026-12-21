@@ -6,7 +6,8 @@ workspace) and otherwise exits 0 with no output. A worker (FOREMAN_ROLE=worker) 
 
 Contract (code.claude.com/docs/en/hooks): SessionStart injects `hookSpecificOutput.additionalContext` (capped at
 10,000 characters); PreCompact blocks with `{"decision": "block", "reason": ...}`, and on exit 0 its plain stdout
-steers the summary; Stop blocks with `decision`/`reason` and must let go when `stop_hook_active` is true.
+steers the summary; Stop blocks with `decision`/`reason` and must let go when `stop_hook_active` is true. Its
+`background_tasks` and `session_crons` list what will wake the session again. Input and output are UTF-8.
 """
 from __future__ import annotations
 
@@ -22,8 +23,8 @@ SUMMARY_STEER = """\
 This is a foreman coordinator session. Its state lives on disk in the workspace at {root}, and the next
 session start re-injects it (`foreman brief`). In the summary keep: decisions made in this session that are not yet
 written to decisions/ or a task file, with their reasons; what the owner asked for and approved, in their words;
-task ids being worked on and what was about to happen next. Drop: tool output, file contents and board listings,
-which can be re-read from disk."""
+task ids being worked on and what was about to happen next. Keep every file path verbatim. Drop: tool output, file
+contents and board listings, which can be re-read from disk."""
 
 
 def _workspace_for(payload: dict):
@@ -82,8 +83,14 @@ def pre_compact(payload: dict, root: Path) -> int:
         return 0
     if ws.data.get("rotation", {}).get("block_precompact_when_dirty", True):
         changed = ops.dirty(ws)
+        shown = ", ".join(changed[:8]) + (f" and {len(changed) - 8} more" if len(changed) > 8 else "")
+        if changed and payload.get("trigger") == "auto":
+            # Nobody sees the reason for a refused automatic compaction, and one refused at the context limit fails
+            # the request. The files are on disk: let it through, and have the summary say what to commit.
+            sys.stdout.write(SUMMARY_STEER.format(root=root) + "\nAlso keep: the workspace has uncommitted changes "
+                             f"({shown}), to be checked and committed with `foreman commit` before anything else.")
+            return 0
         if changed:
-            shown = ", ".join(changed[:8]) + (f" and {len(changed) - 8} more" if len(changed) > 8 else "")
             _emit({"decision": "block", "reason": (
                 f"foreman: the workspace has uncommitted changes ({shown}). Compaction would lose whatever they "
                 "do not yet record. Write down any open decisions, then run `foreman commit -m \"...\"` (or "
@@ -181,21 +188,27 @@ def worker_pre_tool(payload: dict, ctx: WorkerCtx) -> int:
                  "so in your Report and stop, or ask the coordinator; do not work around this.")
 
 
-def worker_post_tool(payload: dict, ctx: WorkerCtx) -> int:
-    if "steer" not in ctx.on:
-        return 0
+def _take_steer(ctx: WorkerCtx) -> str | None:
+    """The pending steer, marked delivered; None if there is none."""
     steer = ctx.run_dir / "STEER.md"
-    if not steer.is_file():
-        return 0
+    if "steer" not in ctx.on or not steer.is_file():
+        return None
     text = steer.read_text(encoding="utf-8").strip()
     n = len(list(ctx.run_dir.glob("STEER-*.done"))) + 1
     steer.replace(ctx.run_dir / f"STEER-{n}.done")
-    _emit({"hookSpecificOutput": {"hookEventName": "PostToolUse",
-                                  "additionalContext": f"Steer from the foreman coordinator (follow it):\n{text}"}})
+    return f"Steer from the foreman coordinator (follow it):\n{text}"
+
+
+def worker_post_tool(payload: dict, ctx: WorkerCtx) -> int:
+    text = _take_steer(ctx)
+    if text:
+        _emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}})
     return 0
 
 
 PLACEHOLDER = "(Written by the worker"
+NO_REPORT = "(The worker ended without a Report"
+RECORD = "report.json"  # in the task's run directory: what this round's last stop filed
 REPORT_MARK = re.compile(r"^\s*(?:#+\s*)?REPORT\b:?\s*$", re.M | re.I)
 
 
@@ -208,6 +221,39 @@ def extract_report(message: str) -> str | None:
     return text or None
 
 
+def read_record(run_dir: Path) -> dict | None:
+    """What this round's worker has filed: {"filed": bool, "commit": str, "waiting": [str]}. None if it has not
+    stopped yet (dispatch removes the round before's)."""
+    try:
+        data = json.loads((run_dir / RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_record(ctx: WorkerCtx, filed: bool, commit: str = "", waiting: list[str] | None = None) -> None:
+    ctx.run_dir.mkdir(parents=True, exist_ok=True)
+    (ctx.run_dir / RECORD).write_text(json.dumps({"filed": filed, "commit": commit, "waiting": waiting or []}) + "\n",
+                                      encoding="utf-8", newline="\n")
+
+
+def is_report(text: str) -> bool:
+    """Whether a Report section holds a worker's own words: not empty, the template's line or foreman's note."""
+    text = text.strip()
+    return bool(text) and not text.startswith((PLACEHOLDER, NO_REPORT))
+
+
+def has_report(task, run_dir: Path) -> bool | None:
+    """Whether the task's current round filed its Report. None if that cannot be told: a later round with no
+    record, whose section may still hold the round before's."""
+    if not is_report(task.sections.get("Report", "")):
+        return False
+    record = read_record(run_dir)
+    if record is not None:
+        return bool(record.get("filed"))
+    return True if int(task.meta.get("round") or 1) == 1 else None
+
+
 def _save_report(ctx: WorkerCtx, text: str) -> None:
     from .tasks import parse, set_section, write
     task = parse(ctx.task_path)
@@ -215,27 +261,67 @@ def _save_report(ctx: WorkerCtx, text: str) -> None:
     write(task)
 
 
+def _head(ctx: WorkerCtx, payload: dict) -> str:
+    """The worktree's commit, or "" if git cannot say."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", str(ctx.worktree(payload)), "rev-parse", "HEAD"], capture_output=True,
+                             text=True, encoding="utf-8", timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+ENDED = {"completed", "done", "failed", "killed", "stopped", "cancelled"}
+
+
+def _waiting_for(payload: dict) -> list[str]:
+    """What will wake this session again: its running background tasks and its scheduled wakeups."""
+    tasks = [t for t in payload.get("background_tasks") or [] if isinstance(t, dict)
+             and str(t.get("status") or "running").lower() not in ENDED]
+    crons = [c for c in payload.get("session_crons") or [] if isinstance(c, dict)]
+    return ([str(t.get("description") or t.get("command") or t.get("type") or "background task")[:120] for t in tasks]
+            + [f"wakeup {c.get('schedule') or c.get('id') or ''}".strip() for c in crons])
+
+
 def worker_stop(payload: dict, ctx: WorkerCtx) -> int:
     """Isolated worktree sessions cannot edit files outside their worktree, so the worker's Report arrives as its
     final message and this hook (a separate process, outside that isolation) writes it into the task file."""
     report = extract_report(payload.get("last_assistant_message") or "")
-    check = "report-check" in ctx.on
-    if report and ("`" in report or not check):
+    nag = "report-check" in ctx.on and not payload.get("stop_hook_active")
+    record = read_record(ctx.run_dir) or {}
+    head = _head(ctx, payload)
+    filed_now = bool(report) and ("`" in report or not nag)
+    if filed_now:
         _save_report(ctx, report)
-        return 0
-    if payload.get("stop_hook_active") or not check:
-        if report:
-            _save_report(ctx, report)
-        else:
-            _save_report(ctx, "(The worker ended without a Report. Read its session: `claude logs "
-                         f"{ctx.task.meta.get('session') or ctx.task.meta.get('writer', '?')}`.)")
+        _write_record(ctx, True, head)
+    if not (ctx.run_dir / "AGENT_STOP").is_file():
+        steer = _take_steer(ctx)  # sent after the last tool call: this is the last chance to deliver it
+        if steer:
+            return _block(f"{steer}\n\nThen end with `REPORT` and your full Report again, brought up to date.")
+    if filed_now or "report-check" not in ctx.on:
         return 0
     if not report:
-        return _block("Before stopping, end with your Report as your final message: a line reading `REPORT`, then "
-                      "branch and commits; the exact check commands you ran (in backticks) and their results; "
-                      "decisions; discoveries for sibling tasks; questions for the owner. The foreman hook files it.")
-    return _block("Your Report gives no evidence: name the exact check commands you ran, in backticks, and their "
-                  "results (or say why none ran). Then end again with `REPORT` and the full Report.")
+        if record.get("filed") and (not nag or head == record.get("commit")):
+            return 0  # reported already; this turn only answered something
+        waiting = _waiting_for(payload)
+        if waiting:
+            if not record.get("filed"):
+                _write_record(ctx, False, head, waiting)
+            return 0  # paused, not ended: the session wakes when its background work does
+    if nag:
+        if not report:
+            return _block("Before stopping, end with your Report as your final message: a line reading `REPORT`, then "
+                          "branch and commits; the exact check commands you ran (in backticks) and their results; "
+                          "decisions; discoveries for sibling tasks; questions for the owner. The foreman hook files "
+                          "it.")
+        return _block("Your Report gives no evidence: name the exact check commands you ran, in backticks, and their "
+                      "results (or say why none ran). Then end again with `REPORT` and the full Report.")
+    _write_record(ctx, False, head)
+    if not is_report(ctx.task.sections.get("Report", "")):  # else it is an earlier round's: keep it
+        _save_report(ctx, f"{NO_REPORT}. Read its session: `claude logs "
+                     f"{ctx.task.meta.get('session') or ctx.task.meta.get('writer', '?')}`.)")
+    return 0
 
 
 def worker_worktree_create(payload: dict, ctx: WorkerCtx) -> int:
@@ -288,7 +374,7 @@ def worker_hooks(python: str, workspace: Path, task_id: str, hooks_on: list[str]
     out: dict = {"PreToolUse": [{"matcher": "*", "hooks": [cmd("worker-pre-tool")]}]}
     if "steer" in hooks_on:
         out["PostToolUse"] = [{"matcher": "*", "hooks": [cmd("worker-post-tool")]}]
-    if "report-check" in hooks_on:
+    if {"report-check", "steer"} & set(hooks_on):
         out["Stop"] = [{"hooks": [cmd("worker-stop")]}]
     if base:
         out["WorktreeCreate"] = [{"hooks": [{**cmd("worker-worktree-create"), "timeout": 120}]}]
@@ -301,13 +387,24 @@ def worker_hooks(python: str, workspace: Path, task_id: str, hooks_on: list[str]
 HANDLERS = {"session-start": session_start, "pre-compact": pre_compact, "stop": stop}
 
 
+def _read_input(stdin=None) -> str:
+    """The hook input. Claude Code sends UTF-8 whatever the platform's own encoding is (cp1252 on most Windows
+    machines), and reads the answer as UTF-8 too."""
+    if stdin is not None:
+        return stdin.read()
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    return sys.stdin.buffer.read().decode("utf-8-sig", errors="replace")
+
+
 def main(argv: list[str] | None = None, stdin=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     events = {**HANDLERS, **WORKER_HANDLERS}
     if not argv or argv[0] not in events:
         print(f"usage: hooks {{{','.join(events)}}} [workspace task hooks]", file=sys.stderr)
         return 1
-    raw = (stdin or sys.stdin).read()
+    raw = _read_input(stdin)
     try:
         payload = json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError:

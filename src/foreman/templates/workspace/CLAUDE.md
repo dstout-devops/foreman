@@ -46,7 +46,7 @@ injected by the plugin's SessionStart hook). Keep it that way: write state down 
 | Health check | `foreman doctor` |
 
 ## Session rhythm
-- The plugin's hooks re-inject `foreman brief` at start, resume, `/clear` and after compaction; refuse compaction
+- The plugin's hooks re-inject `foreman brief` at start, resume, `/clear` and after compaction; refuse `/compact`
   while the workspace has uncommitted changes; and at the end of each turn regenerate the board and refuse to stop
   on ledger lint errors.
 - Change task frontmatter with `foreman task set`, not by hand: it checks transitions and required fields.

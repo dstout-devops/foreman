@@ -2,8 +2,9 @@
 
 A script, not a model. Each tick reads the tasks and `claude agents --json --all`, then:
 - renews the lease of a worker whose session is alive;
-- moves a finished worker's task to review (Report filed) or blocked (no Report);
-- marks a worker that waits for input as blocked, and back to working once it runs again;
+- moves a finished worker's task to review (Report filed, even one that ends in questions) or blocked (no Report);
+- leaves a worker paused on its own background work alone while its lease lasts;
+- marks a worker that waits for input half way as blocked, and back to working once it runs again;
 - puts a task whose session is gone and lease expired to blocked; a claim that never launched back to ready;
 - raises one draft task when several tasks report the same failure;
 - optionally starts ready tasks (`[reconcile] auto_dispatch`) and due full runs (`run_full`);
@@ -22,13 +23,13 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import dispatch, full, ledger, ops
+from . import dispatch, full, hooks, ledger, ops
 from .config import Workspace
-from .hooks import PLACEHOLDER
 from .tasks import Task, load_all, write
 
 DONE = {"done", "completed", "finished"}
 WAITING = {"blocked", "waiting", "needs_input", "input"}
+ANSWER = {"", "input needed"}  # `waitingFor` when it is a question, not a prompt that stops work half way
 FAILED = {"failed", "error", "errored", "crashed", "killed", "stopped"}
 WORKER_BLOCK = "worker:"     # prefix of blocked_on values the reconciler sets (and may clear)
 ERROR_LINE = re.compile(r"(error|failed|failure|exception|traceback|cannot|could not|not found)", re.I)
@@ -70,11 +71,6 @@ def _agent_for(task: Task, agents: list[dict]) -> dict | None:
 
 def _state(agent: dict) -> str:
     return str(agent.get("state") or agent.get("status") or "").lower()
-
-
-def _has_report(task: Task) -> bool:
-    r = task.sections.get("Report", "").strip()
-    return bool(r) and not r.startswith(PLACEHOLDER)
 
 
 def last_message(agent: dict) -> str | None:
@@ -120,15 +116,23 @@ def _workers(ws: Workspace, tick: Tick, tasks: list[Task], agents: list[dict], n
             continue
         state = _state(agent)
         ref = agent.get("name") or agent.get("id")
-        if state in DONE:
+        rd = dispatch.run_dir(ws, t.id)
+        # A worker whose Report ends in questions reads as waiting: it has finished all the same.
+        asks = state in WAITING and str(agent.get("waitingFor") or "").strip().lower() in ANSWER
+        if (state in DONE or asks) and hooks.has_report(t, rd):
             if t.status == "blocked":
                 ops.set_task(ws, t.id, "working", force=True)
                 t = ops.set_task(ws, t.id)[0]
-            if _has_report(t):
-                _set(ws, tick, t, "review", "worker finished with a Report: /foreman:land it")
-            else:
-                _set(ws, tick, t, "blocked", "worker finished without a Report",
-                     blocked_on=f"{WORKER_BLOCK} {ref} ended without a Report: `claude logs {ref}`")
+            _set(ws, tick, t, "review", "worker finished with a Report" + (" and waits for an answer" if asks else "")
+                 + ": /foreman:land it")
+        elif state in DONE:
+            waiting = (hooks.read_record(rd) or {}).get("waiting")
+            if waiting and lease and lease > now:
+                continue  # its turn ended with work still running in the background, which will wake it
+            why = f"{WORKER_BLOCK} {ref} ended without a Report: `claude logs {ref}`"
+            if t.meta.get("blocked_on") != why:
+                _set(ws, tick, t, None if t.status == "blocked" else "blocked", "worker finished without a Report",
+                     blocked_on=why)
         elif state in WAITING:
             if t.status != "blocked":
                 hint = last_message(agent)

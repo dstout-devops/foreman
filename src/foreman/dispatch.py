@@ -32,12 +32,13 @@ Read it; do not edit it (it belongs to the coordinator).
 1. Do what its Brief says, in this worktree only, changing only paths matching its `writes`: {writes}.
 2. Follow this repo's own CLAUDE.md and rules. Satisfy every item under Validation, and run the check for the tier
    it names ({tier_hint}). Never pass by weakening a test, a gate or a threshold.
-3. Commit on your branch with clear messages. Never push, merge, rebase onto shared branches, or delete branches.
+3. Commit on your branch with clear messages. Never push, rebase or delete branches, and merge another branch into
+   yours only if the Brief says to.
 4. End with your Report as your final message: a line reading `REPORT`, then branch and commits; the exact check
    commands you ran (in backticks) and their results; decisions you made; anything a sibling task should know;
    questions for the owner. A foreman hook files it into the task file.
 
-If the coordinator steers you mid-task you will see it as context after a tool call; follow it. If you are told to
+If the coordinator steers you, you will see it after a tool call or when you try to end; follow it. If you are told to
 stop, end at once with `REPORT` and where you got to."""
 
 
@@ -163,7 +164,7 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None, again: bool =
     if prev:
         prompt += (f"\n\nThis is round {next_round(task)} of the task. Your branch starts from `{prev}`, the previous "
                    "round's branch, so its commits are already here: read the task's Report (what that round built "
-                   "and decided) and its Brief (what is left to fix), and commit on top. Do not merge or rebase.")
+                   "and decided) and its Brief (what is left to fix), and commit on top.")
     elif base:
         prompt += (f"\n\nYour branch starts from `{base}`, not the default branch: work from there and do not merge "
                    "or rebase onto the default branch; landing brings it up to date.")
@@ -240,7 +241,7 @@ def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
                             "the task a new id")
     rd = run_dir(ws, task_id)
     rd.mkdir(parents=True, exist_ok=True)
-    for stale in ("AGENT_STOP", "STEER.md"):
+    for stale in ("AGENT_STOP", "STEER.md", hooks.RECORD):
         (rd / stale).unlink(missing_ok=True)
     p.settings_path.write_text(json.dumps(p.settings, indent=2) + "\n", encoding="utf-8", newline="\n")
 

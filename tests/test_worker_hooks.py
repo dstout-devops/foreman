@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import sys
 
@@ -109,6 +110,96 @@ def test_worker_hook_as_a_process(workspace, tmp_path):
     out = subprocess.run([spec["command"], *spec["args"]], input=json.dumps(edit(wt / "README.md")),
                          capture_output=True, text=True)
     assert out.returncode == 0 and json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_hook_input_is_utf8_whatever_the_platform_encoding(workspace, tmp_path):
+    """Claude Code sends UTF-8; a Windows Python reads stdin as cp1252 unless told otherwise."""
+    setup(workspace, tmp_path)
+    spec = hooks.worker_hooks(sys.executable, workspace.root, "a", ALL.split(","))["Stop"][0]["hooks"][0]
+    text = "Ran `make test`: 626\u2013853 ms \u2192 ok, \u00e9"
+    out = subprocess.run([spec["command"], *spec["args"]], capture_output=True,
+                         input=json.dumps({"last_assistant_message": f"REPORT\n{text}"}, ensure_ascii=False).encode("utf-8"),
+                         env={**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252:replace"})
+    assert out.returncode == 0, out.stderr
+    assert report_of(workspace) == text
+
+
+def stop(workspace, capsys, message, **payload):
+    return call("worker-stop", {"last_assistant_message": message, **payload}, workspace, capsys)[1]
+
+
+def record(workspace):
+    return hooks.read_record(dispatch.run_dir(workspace.load(), "a"))
+
+
+GOOD = "REPORT\nRan `make test`: 9 passed."
+
+
+def test_a_filed_report_survives_a_later_answer(workspace, tmp_path, capsys):
+    setup(workspace, tmp_path)
+    stop(workspace, capsys, GOOD)
+    assert stop(workspace, capsys, "Yes, that is right.") is None
+    assert stop(workspace, capsys, "As I said.", stop_hook_active=True) is None
+    assert report_of(workspace) == "Ran `make test`: 9 passed." and record(workspace)["filed"]
+    # a newer Report replaces it, but not one that names no evidence, until the worker has been asked once
+    assert "no evidence" in stop(workspace, capsys, "REPORT\nAll good.")["reason"]
+    assert "9 passed" in report_of(workspace)
+    stop(workspace, capsys, "REPORT\nRan `make test`: 10 passed.")
+    assert "10 passed" in report_of(workspace)
+
+
+def test_new_commits_after_the_report_want_a_new_one(workspace, tmp_path, capsys):
+    from tests.conftest import git
+    wt, _ = setup(workspace, tmp_path)
+    git(wt, "init", "-q")
+    git(wt, "config", "user.email", "test@example.com")
+    git(wt, "config", "user.name", "test")
+    git(wt, "commit", "-q", "--allow-empty", "-m", "one")
+    stop(workspace, capsys, GOOD)
+    assert record(workspace)["commit"] == git(wt, "rev-parse", "HEAD").strip()
+    assert stop(workspace, capsys, "Sure.") is None
+    git(wt, "commit", "-q", "--allow-empty", "-m", "two")
+    assert "end with your Report" in stop(workspace, capsys, "Fixed that too.")["reason"]
+
+
+def test_a_worker_paused_on_background_work_is_let_go(workspace, tmp_path, capsys):
+    setup(workspace, tmp_path)
+    running = [{"id": "1", "type": "shell", "status": "running", "description": "the full suite"}]
+    for active in (False, True):
+        assert stop(workspace, capsys, "Waiting for the suite.", background_tasks=running, stop_hook_active=active) is None
+    assert "Written by the worker" in report_of(workspace)
+    assert record(workspace) == {"filed": False, "commit": "", "waiting": ["the full suite"]}
+    # nothing left running: the Report is due
+    ended = [{**running[0], "status": "completed"}]
+    assert stop(workspace, capsys, "It passed.", background_tasks=ended)["decision"] == "block"
+    assert stop(workspace, capsys, GOOD, background_tasks=running) is None and record(workspace)["filed"]
+
+
+def test_an_earlier_rounds_report_is_kept_but_does_not_count(workspace, tmp_path, capsys):
+    setup(workspace, tmp_path, report="Round 1: ran `make`: ok.")
+    stop(workspace, capsys, "bye", stop_hook_active=True)
+    assert report_of(workspace) == "Round 1: ran `make`: ok." and record(workspace)["filed"] is False
+
+
+def test_a_late_steer_is_delivered_when_the_worker_ends(workspace, tmp_path, capsys):
+    setup(workspace, tmp_path)
+    dispatch.steer(workspace.load(), "a", "leave the parser alone")
+    out = stop(workspace, capsys, GOOD)
+    assert out["decision"] == "block" and "leave the parser alone" in out["reason"]
+    assert "9 passed" in report_of(workspace)  # filed first, so the steer cannot lose it
+    assert stop(workspace, capsys, GOOD, stop_hook_active=True) is None
+    # not to a worker that was told to stop
+    dispatch.steer(workspace.load(), "a", "more")
+    dispatch.stop(workspace.load(), "a", "owner changed plan")
+    assert stop(workspace, capsys, GOOD) is None
+
+
+def test_steer_alone_still_gets_a_stop_hook_that_does_not_nag(workspace, tmp_path, capsys):
+    setup(workspace, tmp_path)
+    assert "Stop" in hooks.worker_hooks(sys.executable, workspace.root, "a", ["steer"])
+    assert "Stop" not in hooks.worker_hooks(sys.executable, workspace.root, "a", ["write-scope"])
+    assert call("worker-stop", {"last_assistant_message": "done"}, workspace, capsys, on="steer") == (0, None)
+    assert "Written by the worker" in report_of(workspace)
 
 
 def _create(workspace, payload):

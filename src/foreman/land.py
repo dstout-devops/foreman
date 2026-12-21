@@ -10,9 +10,8 @@ import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from . import dispatch, globs, ops, tier
+from . import dispatch, globs, hooks, ops, tier
 from .config import Repo, Workspace
-from .hooks import PLACEHOLDER
 from .ledger import Finding
 from .tasks import IN_FLIGHT, Task, parse, split_sections, write
 
@@ -104,14 +103,26 @@ def check(ws: Workspace, task_id: str, fetch: bool = True) -> Check:
     merge = _git(repo, "merge-tree", "--write-tree", "--name-only", c.base, branch)
     if merge.returncode == 1:
         files = [line for line in merge.stdout.splitlines()[1:] if line and not line.startswith("Auto-merging")]
-        add("error", f"conflicts with {c.base}: {', '.join(files[:10]) or 'see git merge-tree'}; rebase the branch")
+        add("error", f"conflicts with {c.base}: {', '.join(files[:10]) or 'see git merge-tree'}: dispatch another "
+                     f"round (`--again`) whose Brief says to merge {c.base} and resolve them")
     elif merge.returncode not in (0, 1):
         add("warn", f"could not test for conflicts: {merge.stderr.strip()[:200]}")
     report = task.sections.get("Report", "").strip()
-    if not report or report.startswith(PLACEHOLDER):
-        add("error", "the Report section is empty")
-    elif "`" not in report:
-        add("warn", "the Report names no check command: ask for evidence before trusting it")
+    rd = dispatch.run_dir(ws, task.id)
+    filed, record = hooks.has_report(task, rd), hooks.read_record(rd) or {}
+    if not hooks.is_report(report):
+        add("error", "the Report section is empty: the worker filed none")
+    elif filed is False:
+        add("error", "the Report is an earlier round's: this round's worker filed none")
+    else:
+        if filed is None:
+            add("warn", f"cannot tell whether the Report is from round {task.meta.get('round')}: check before trusting it")
+        if "`" not in report:
+            add("warn", "the Report names no check command: ask for evidence before trusting it")
+        tip = _git(repo, "rev-parse", branch).stdout.strip()
+        if record.get("commit") and record["commit"] != tip:
+            add("warn", f"{branch} is at {tip[:10]}, but the Report was filed at {record['commit'][:10]}: its checks "
+                        "did not run on what would land")
     return c
 
 
@@ -193,7 +204,7 @@ def done(ws: Workspace, task_id: str, force: bool = False, runner=subprocess.run
     repo = ws.repos[task.repo]
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     note = (f"- {stamp} `{task.id}` landed: {task.meta.get('title', '')} (writes {', '.join(task.writes)}). "
-            f"Rebase on {repo.default_branch} and re-check anything you share with it.")
+            "Re-check anything you share with it.")
     told = []
     for path in sorted(ws.ledger_path("tasks").glob("*.md")):
         other = parse(path)
@@ -202,6 +213,7 @@ def done(ws: Workspace, task_id: str, force: bool = False, runner=subprocess.run
         _append_section(other, "Landed meanwhile", note)
         write(other)
         if other.status in ("claimed", "working"):
-            dispatch.steer(ws, other.id, f"Landed meanwhile in {task.repo}: {note[2:]}")
+            dispatch.steer(ws, other.id, f"Landed meanwhile in {task.repo}: {note[2:]} Do not rebase or merge "
+                           "it in: if your branch turns out to conflict, a later round settles that.")
         told.append(other.id)
     return told

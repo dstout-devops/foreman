@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 from importlib.resources import files
 from pathlib import Path
 
-from . import __version__, brief, dispatch, doctor, full, garden, land, ledger, ops, perms, reconcile, runner_ops
-from . import runners, tier
+from . import __version__, brief, dispatch, doctor, full, garden, hooks, land, ledger, ops, perms, reconcile
+from . import runner_ops, runners, tier
 from . import sync as sync_
 from .config import ConfigError, Workspace, find_root, load
 from .tasks import Task, TaskFormatError, parse, parse_text, write
@@ -399,7 +399,11 @@ def cmd_dispatch(args) -> int:
 
 def cmd_steer(args) -> int:
     ws = _workspace(args)
-    print(f"wrote {dispatch.steer(ws, args.id, args.message)}: the worker sees it after its next tool call")
+    if (hooks.read_record(dispatch.run_dir(ws, args.id)) or {}).get("filed"):
+        print(f"note: {args.id}'s worker has filed its Report. If its turn has ended it will not see this: use "
+              f"`foreman dispatch {args.id} --again`, or `claude attach` to it")
+    print(f"wrote {dispatch.steer(ws, args.id, args.message)}: the worker sees it after its next tool call, or when it "
+          "tries to end")
     return 0
 
 
@@ -640,7 +644,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "worktree and branch cut from the task's current branch")
     s.set_defaults(func=cmd_dispatch)
 
-    s = sub.add_parser("steer", help="tell a running worker something (it sees it after its next tool call)")
+    s = sub.add_parser("steer", help="tell a running worker something (it sees it after its next tool call, or when it tries to end)")
     s.add_argument("id")
     s.add_argument("message")
     s.set_defaults(func=cmd_steer)

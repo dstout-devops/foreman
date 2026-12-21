@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from foreman import dispatch, ops
+from foreman import dispatch, hooks, ops
 from foreman.tasks import parse
 
 
@@ -160,7 +160,11 @@ def test_again_starts_the_next_round_from_the_previous_branch(git_ws):
         return "9f00aa11"
 
     ended = [{"id": "s1", "name": "foreman-a", "kind": "background", "state": "completed"}]
+    rd = dispatch.run_dir(ws, "a")
+    rd.mkdir(parents=True, exist_ok=True)
+    (rd / hooks.RECORD).write_text('{"filed": true}', encoding="utf-8")
     p = dispatch.dispatch(ws, "a", launch=fake, again=True, agents=ended)
+    assert not (rd / hooks.RECORD).exists()  # it spoke for the round before
     t = parse(ws.ledger_path("tasks") / "a.md")
     assert t.status == "working" and t.meta["session"] == "9f00aa11"
     assert t.meta["branch"] == "worktree-a-r2" and t.meta["round"] == 2
