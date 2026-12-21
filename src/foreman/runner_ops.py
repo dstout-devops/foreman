@@ -744,7 +744,8 @@ def _open_workflow_pr(ws, ex, repo, slug: str, summary: str) -> list[str]:
                     "--title", COMMIT_SUBJECT, "--body", body])
     if code != 0:
         raise RunnerError(f"{repo.name}: the branch is pushed, but gh pr create failed: {_last(out)}")
-    return [f"{repo.name}: opened {_last(out)} (never merged by foreman)"]
+    url = next((ln.strip() for ln in out.splitlines() if ln.strip().startswith("https://")), _last(out))  # gh may add a notice
+    return [f"{repo.name}: opened {url} (never merged by foreman)"]
 
 
 def workflows(ws, repo_name: str, env: str | None = None, open_pr: bool = False, ex=execute,
