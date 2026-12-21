@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+from functools import cached_property
 from pathlib import Path
 
 CONTEXT_CAP = 9500  # under Claude Code's 10,000-character cap on additionalContext
@@ -132,14 +133,30 @@ EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 
 class WorkerCtx:
-    def __init__(self, workspace: str, task_id: str, hooks_on: str):
-        from .config import load
-        from .tasks import parse
-        self.ws = load(Path(workspace))
-        self.task_path = self.ws.ledger_path("tasks") / f"{task_id}.md"
-        self.task = parse(self.task_path)
-        self.run_dir = self.ws.root / ".foreman" / "run" / task_id
+    """What a worker hook works from. The configuration and the task are read only when used: a guard that fails
+    refuses the call, so a bad workspace.toml must not be able to stop every worker."""
+
+    def __init__(self, workspace: str, task_id: str, hooks_on: str, task_path: str | None = None):
+        self.root = Path(workspace)
+        self.task_id = task_id
+        self.run_dir = self.root / ".foreman" / "run" / task_id
         self.on = set(filter(None, hooks_on.split(",")))
+        self._task_path = task_path
+
+    @cached_property
+    def ws(self):
+        from .config import load
+        return load(self.root)
+
+    @cached_property
+    def task_path(self) -> Path:
+        # Settings written before 0.1.17 do not pass the path.
+        return Path(self._task_path) if self._task_path else self.ws.ledger_path("tasks") / f"{self.task_id}.md"
+
+    @cached_property
+    def task(self):
+        from .tasks import parse
+        return parse(self.task_path)
 
     def worktree(self, payload: dict) -> Path:
         wt = self.task.meta.get("worktree")
@@ -164,7 +181,6 @@ def worker_pre_tool(payload: dict, ctx: WorkerCtx) -> int:
     tool = payload.get("tool_name", "")
     inp = payload.get("tool_input") or {}
     target = inp.get("file_path") or inp.get("notebook_path")
-    on_task_file = bool(target) and _same_file(Path(target), ctx.task_path)
 
     if "kill-switch" in ctx.on and (ctx.run_dir / "AGENT_STOP").is_file():
         why = (ctx.run_dir / "AGENT_STOP").read_text(encoding="utf-8").strip()
@@ -172,7 +188,7 @@ def worker_pre_tool(payload: dict, ctx: WorkerCtx) -> int:
                      "your final message (a line `REPORT`, then where you got to).")
     if tool not in EDIT_TOOLS or not target:
         return 0
-    if on_task_file:
+    if _same_file(Path(target), ctx.task_path):
         return _deny("Your task file belongs to the coordinator. Your Report goes in your final message, after a "
                      "line `REPORT`; the foreman Stop hook writes it into the task file.")
     if "write-scope" not in ctx.on:
@@ -366,12 +382,15 @@ WORKER_HANDLERS = {"worker-pre-tool": worker_pre_tool, "worker-post-tool": worke
                    "worker-stop": worker_stop, "worker-worktree-create": worker_worktree_create}
 
 
-def worker_hooks(python: str, workspace: Path, task_id: str, hooks_on: list[str], base: str | None = None) -> dict:
+def worker_hooks(python: str, workspace: Path, task_id: str, hooks_on: list[str], base: str | None = None,
+                 task_path: Path | None = None) -> dict:
     """The `hooks` block of a worker's settings file. With a `base`, a WorktreeCreate hook branches from it."""
+    tail = [str(task_path)] if task_path else []
+
     def cmd(event: str) -> dict:
         return {"type": "command", "command": python, "timeout": 20,
-                "args": ["-m", "foreman.hooks", event, str(workspace), task_id, ",".join(hooks_on)]}
-    out: dict = {"PreToolUse": [{"matcher": "*", "hooks": [cmd("worker-pre-tool")]}]}
+                "args": ["-m", "foreman.hooks", event, str(workspace), task_id, ",".join(hooks_on), *tail]}
+    out: dict = {"PreToolUse": [{"matcher": "*", "hooks": [{**cmd("worker-pre-tool"), "onFailure": "block"}]}]}
     if "steer" in hooks_on:
         out["PostToolUse"] = [{"matcher": "*", "hooks": [cmd("worker-post-tool")]}]
     if {"report-check", "steer"} & set(hooks_on):
@@ -398,6 +417,17 @@ def _read_input(stdin=None) -> str:
     return sys.stdin.buffer.read().decode("utf-8-sig", errors="replace")
 
 
+GUARDS = {"worker-pre-tool"}
+
+
+def _guard_failed(e: Exception) -> int:
+    """Refuse the call (exit 2): a check that cannot be made is a denial. `onFailure` in the settings covers the
+    failures that never get here, such as a Python that does not start."""
+    print(f"foreman could not check this call ({type(e).__name__}: {e}), so it is refused. Try once more; if it is "
+          "refused again, end with `REPORT`, where you got to and this message.", file=sys.stderr)
+    return 2
+
+
 def main(argv: list[str] | None = None, stdin=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     events = {**HANDLERS, **WORKER_HANDLERS}
@@ -407,21 +437,26 @@ def main(argv: list[str] | None = None, stdin=None) -> int:
     raw = _read_input(stdin)
     try:
         payload = json.loads(raw) if raw.strip() else {}
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as e:
+        if argv[0] in GUARDS:
+            return _guard_failed(e)
         payload = {}
     event = argv[0]
     try:
         if event in WORKER_HANDLERS:
             if len(argv) < 3:
-                print("worker hooks take: <workspace> <task> [hooks]", file=sys.stderr)
+                print("worker hooks take: <workspace> <task> [hooks] [task file]", file=sys.stderr)
                 return 1
-            ctx = WorkerCtx(argv[1], argv[2], argv[3] if len(argv) > 3 else "")
+            ctx = WorkerCtx(argv[1], argv[2], argv[3] if len(argv) > 3 else "", argv[4] if len(argv) > 4 else None)
             return WORKER_HANDLERS[event](payload, ctx)
         root = _workspace_for(payload)
         if root is None:
             return 0
         return HANDLERS[event](payload, root)
-    except Exception as e:  # a broken hook must never wedge a session: report and let it go on
+    except Exception as e:
+        if event in GUARDS:
+            return _guard_failed(e)
+        # any other broken hook must never wedge a session: report and let it go on
         print(f"foreman hook {event} failed: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
 

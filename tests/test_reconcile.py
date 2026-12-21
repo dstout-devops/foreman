@@ -154,3 +154,37 @@ def test_a_worker_paused_on_background_work_is_left_until_its_lease_ends(workspa
         filed(workspace, tid, waiting=["the full suite"])
     tick(workspace, [agent("s1", state="done"), agent("s2", state="done")])
     assert status(workspace, "a").status == "working" and status(workspace, "b").status == "blocked"
+
+
+def test_max_hours_stops_a_worker_once(workspace):
+    working(workspace, "a", "s1", started="2026-12-19T03:59:00Z")   # 8 h 1 min
+    working(workspace, "b", "s2", started="2026-12-19T04:01:00Z")   # 7 h 59 min
+    working(workspace, "c", "s3")                                   # dispatched before `started` was recorded
+    agents = [agent(s, status="busy") for s in ("s1", "s2", "s3")]
+    said = "\n".join(tick(workspace, agents).actions)
+    assert "a: past max_hours (8)" in said and "b: past" not in said and "c: past" not in said
+    ws = workspace.load()
+    assert "max_hours" in (dispatch.run_dir(ws, "a") / "AGENT_STOP").read_text(encoding="utf-8")
+    assert not (dispatch.run_dir(ws, "b") / "AGENT_STOP").exists()
+    assert status(workspace, "a").status == "working"  # it still has its Report to write
+    assert "past max_hours" not in "\n".join(tick(workspace, agents).actions)
+
+
+def test_max_hours_comes_from_the_profile_and_needs_the_kill_switch(workspace):
+    prof = workspace.root / "profiles"
+    (prof / "long.toml").write_text('extends = "worker-default"\nmax_hours = 12\n', encoding="utf-8")
+    (prof / "bare.toml").write_text('role = "worker"\nmax_hours = 0.5\n', encoding="utf-8")
+    working(workspace, "a", "s1", started="2026-12-19T02:00:00Z", profile="long")
+    working(workspace, "b", "s2", started="2026-12-19T11:00:00Z", profile="bare")
+    t = tick(workspace, [agent("s1", status="busy"), agent("s2", status="busy")])
+    assert not any("max_hours" in a for a in t.actions)
+    assert any("b: past max_hours (0.5)" in n and "kill-switch" in n for n in t.notes)
+
+
+def test_hours_spent_waiting_for_a_person_do_not_count(workspace):
+    working(workspace, "a", "s1", started="2026-12-18T12:00:00Z", status="blocked",
+            blocked_on="worker: foreman-s1 waits for input: `claude attach foreman-s1`")
+    t = tick(workspace, [agent("s1", status="busy")])
+    a = status(workspace, "a")
+    assert a.status == "working" and a.meta["started"] == "2026-12-19T12:00:00Z"
+    assert not any("max_hours" in x for x in t.actions)

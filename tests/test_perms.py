@@ -7,9 +7,9 @@ def test_commands_expand_to_both_shells():
     assert out["allow"] == ["Read(./src/**)"]
 
 
-def test_baseline_denies_force_push_and_merge():
+def test_baseline_denies_push_and_merge():
     deny = perms.expand(perms.baseline()["permissions"])["deny"]
-    assert "Bash(git push --force*)" in deny
+    assert "Bash(git push*)" in deny and "Bash(gh pr create*)" in deny
     assert "PowerShell(gh pr merge *)" in deny
 
 
@@ -35,7 +35,7 @@ def test_layers_and_worker_settings(workspace):
     assert names[3].startswith("profiles/worker-default.toml")
     s = perms.worker_settings(ws, "app", task_id="t9")
     assert "Bash(make test-all*)" in s["permissions"]["deny"]
-    assert "Bash(git push --force*)" in s["permissions"]["deny"]
+    assert "Bash(git push*)" in s["permissions"]["deny"]
     assert s["permissions"]["defaultMode"] == "auto"
     assert s["env"]["FOREMAN_ROLE"] == "worker"
     assert s["env"]["FOREMAN_TASK"] == "t9"

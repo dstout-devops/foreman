@@ -12,7 +12,7 @@ The engine knows nothing about any project. Everything specific lives in a works
 - Every configuration key: [docs/config.md](docs/config.md)
 
 ## Install
-Python 3.11+, git, Claude Code 2.1.234+.
+Python 3.11+, git, Claude Code 2.1.354+.
 
 ```
 python -m pip install -e C:/git/foreman

@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from . import __version__, runner_ops, runners, sync
 from .config import Workspace
 
-MIN_CLAUDE = (2, 1, 234)  # agent view needs 2.1.139; cross-session messaging on native Windows needs 2.1.234
+# A guard that blocks when it fails (`onFailure`) needs 2.1.295; 2.1.354 is the version foreman is tested with.
+MIN_CLAUDE = (2, 1, 354)
 
 
 @dataclass

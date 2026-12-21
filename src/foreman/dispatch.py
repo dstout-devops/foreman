@@ -23,6 +23,7 @@ from .config import Workspace
 from .tasks import Task, parse, write
 
 DEFAULT_LEASE_H = 8
+DEFAULT_MAX_H = 8
 BACKGROUNDED = re.compile(r"backgrounded\s*\S\s*([0-9a-f]{6,})", re.I)
 
 PROMPT = """\
@@ -143,7 +144,8 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None, again: bool =
     # over; the task's own `base` stays what scope and tier are judged from at landing.
     prev = task.meta.get("branch") if again else None
     wt_name = f"{task.id}-r{next_round(task)}" if again else task.id
-    settings["hooks"] = hooks.worker_hooks(sys.executable, ws.root, task.id, prof.get("hooks", []), prev or base)
+    settings["hooks"] = hooks.worker_hooks(sys.executable, ws.root, task.id, prof.get("hooks", []), prev or base,
+                                           path)
     # Branch from the remote default branch whatever the owner's own setting is (Claude Code's default, "fresh");
     # repos with no remote fall back to the main checkout's HEAD. A task's `base` overrides it through the
     # WorktreeCreate hook above, since baseRef takes no branch name.
@@ -248,13 +250,13 @@ def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
     stamp = _iso(now or datetime.now(timezone.utc))
     task = p.task
     restore = {k: task.meta.get(k) for k in ("status", "writer", "lease_until", "branch", "worktree", "session",
-                                              "blocked_on", "round", "previous_branches")}
+                                              "started", "blocked_on", "round", "previous_branches")}
     if again:
         task.meta.update(round=next_round(task), previous_branches=[*task.meta.get("previous_branches", []), prev])
         task.meta.pop("blocked_on", None)
         task.meta.pop("session", None)
     task.meta.update(status="claimed", writer=p.session_name, lease_until=p.lease_until, branch=p.branch,
-                     worktree=p.worktree.as_posix(), updated=stamp)
+                     worktree=p.worktree.as_posix(), started=stamp, updated=stamp)
     write(task)
     if commit and ops.is_git(ws):
         ops.commit(ws, f"dispatch: claim {task_id}")
@@ -270,7 +272,7 @@ def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
                     task.meta[k] = v
             task.meta["updated"] = stamp
         else:
-            for k in ("writer", "lease_until", "branch", "worktree"):
+            for k in ("writer", "lease_until", "branch", "worktree", "started"):
                 task.meta.pop(k, None)
             task.meta.update(status="ready", updated=stamp)
         write(task)

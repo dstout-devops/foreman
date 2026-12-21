@@ -202,6 +202,31 @@ def test_steer_alone_still_gets_a_stop_hook_that_does_not_nag(workspace, tmp_pat
     assert "Written by the worker" in report_of(workspace)
 
 
+def guard(workspace, stdin, *args):
+    spec = hooks.worker_hooks(sys.executable, workspace.root, "a", ALL.split(","),
+                              task_path=workspace.root / "board" / "tasks" / "a.md")["PreToolUse"][0]["hooks"][0]
+    assert spec["onFailure"] == "block"
+    return subprocess.run([spec["command"], *spec["args"]], input=stdin.encode("utf-8"), capture_output=True)
+
+
+def test_a_guard_that_cannot_check_refuses(workspace, tmp_path):
+    wt, task = setup(workspace, tmp_path)
+    edit = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(wt / "src" / "a" / "x.py")}})
+    shell = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+    out = guard(workspace, edit)
+    assert out.returncode == 0 and not out.stdout
+    out = guard(workspace, "not json")
+    assert out.returncode == 2 and b"refused" in out.stderr
+    # a broken configuration does not reach the guard; a broken task file stops edits and nothing else
+    (workspace.root / "workspace.toml").write_text("name = ", encoding="utf-8")
+    out = guard(workspace, edit)
+    assert out.returncode == 0 and not out.stdout
+    task.write_text("+++\nid = \n+++\n", encoding="utf-8")
+    out = guard(workspace, edit)
+    assert out.returncode == 2 and b"could not check this call" in out.stderr
+    assert guard(workspace, shell).returncode == 0
+
+
 def _create(workspace, payload):
     import io
     import contextlib

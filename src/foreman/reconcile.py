@@ -4,6 +4,7 @@ A script, not a model. Each tick reads the tasks and `claude agents --json --all
 - renews the lease of a worker whose session is alive;
 - moves a finished worker's task to review (Report filed, even one that ends in questions) or blocked (no Report);
 - leaves a worker paused on its own background work alone while its lease lasts;
+- stops a worker that has run longer than its profile's `max_hours`; it still reports;
 - marks a worker that waits for input half way as blocked, and back to working once it runs again;
 - puts a task whose session is gone and lease expired to blocked; a claim that never launched back to ready;
 - raises one draft task when several tasks report the same failure;
@@ -96,6 +97,22 @@ def _set(ws: Workspace, tick: Tick, task: Task, status: str | None, why: str, **
              else f"{task.id}: {why}")
 
 
+def _stop_at_limit(ws: Workspace, tick: Tick, t: Task, now: datetime) -> None:
+    started = ledger._parse_time(t.meta.get("started", "") or "")
+    if started is None or t.repo not in ws.repos:  # dispatched before 0.1.17, or not ours to judge
+        return
+    name = t.meta.get("profile") or ws.repos[t.repo].data.get("profile") or ws.default_profile
+    prof = ws.resolved_profile(name)
+    limit = prof.get("max_hours", dispatch.DEFAULT_MAX_H)
+    if now - started < timedelta(hours=limit) or (dispatch.run_dir(ws, t.id) / "AGENT_STOP").is_file():
+        return
+    if "kill-switch" not in prof.get("hooks", []):
+        tick.notes.append(f"{t.id}: past max_hours ({limit:g}), but profile {name} has no kill-switch hook to stop it")
+        return
+    dispatch.stop(ws, t.id, f"it has run for {limit:g} hours, the `max_hours` of profile {name}")
+    tick.say(f"{t.id}: past max_hours ({limit:g}): told to stop and report")
+
+
 def _workers(ws: Workspace, tick: Tick, tasks: list[Task], agents: list[dict], now: datetime) -> None:
     lease_h = ws.data.get("dispatch", {}).get("lease_hours", dispatch.DEFAULT_LEASE_H)
     for t in tasks:
@@ -106,7 +123,7 @@ def _workers(ws: Workspace, tick: Tick, tasks: list[Task], agents: list[dict], n
         lease = ledger._parse_time(t.meta.get("lease_until", "") or "")
         if agent is None:
             if t.status == "claimed" and not t.meta.get("session") and lease and lease < now:
-                for k in ("writer", "lease_until", "branch", "worktree"):
+                for k in ("writer", "lease_until", "branch", "worktree", "started"):
                     t.meta.pop(k, None)
                 write(t)
                 _set(ws, tick, t, "ready", "claimed but never started, lease expired")
@@ -145,7 +162,11 @@ def _workers(ws: Workspace, tick: Tick, tasks: list[Task], agents: list[dict], n
                      blocked_on=f"{WORKER_BLOCK} {ref} {state}: `claude logs {ref}`, then re-dispatch or drop")
         else:  # alive
             if blocked_by_worker:
+                answered = "waits for input" in t.meta["blocked_on"]
                 _set(ws, tick, t, "working", "worker is running again")
+                if answered:  # the hours it spent waiting for a person are not its own
+                    t = ops.set_task(ws, t.id, fields={"started": _iso(now)})[0]
+            _stop_at_limit(ws, tick, t, now)
             new_lease = _iso(now + timedelta(hours=lease_h))
             if t.meta.get("lease_until") != new_lease and (lease is None or lease - now < timedelta(hours=lease_h / 2)):
                 ops.set_task(ws, t.id, fields={"lease_until": new_lease})

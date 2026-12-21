@@ -9,6 +9,7 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import dispatch, globs, hooks, ops, tier
 from .config import Repo, Workspace
@@ -62,6 +63,23 @@ def _load(ws: Workspace, task_id: str) -> Task:
     return parse(path)
 
 
+def _uncommitted(task: Task) -> list[str]:
+    """Files the worker changed or made and did not commit; none if its worktree is gone."""
+    where = task.meta.get("worktree")
+    if not where or not Path(where).is_dir():
+        return []
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", where, *args], capture_output=True, text=True, encoding="utf-8")
+    top = git("rev-parse", "--show-prefix")
+    if top.returncode != 0 or top.stdout.strip():
+        return []  # a leftover folder, no worktree: git would answer for the checkout around it
+    out = git("-c", "core.quotepath=off", "status", "--porcelain")
+    if out.returncode != 0:
+        raise LandError(f"git status in {where}: {out.stderr.strip()[:300]}")
+    return [line[3:] for line in out.stdout.splitlines() if line.strip()]
+
+
 def check(ws: Workspace, task_id: str, fetch: bool = True) -> Check:
     task = _load(ws, task_id)
     repo = ws.repos.get(task.repo)
@@ -107,6 +125,11 @@ def check(ws: Workspace, task_id: str, fetch: bool = True) -> Check:
                      f"round (`--again`) whose Brief says to merge {c.base} and resolve them")
     elif merge.returncode not in (0, 1):
         add("warn", f"could not test for conflicts: {merge.stderr.strip()[:200]}")
+    left = _uncommitted(task)
+    if left:
+        more = f" and {len(left) - 10} more" if len(left) > 10 else ""
+        add("error", f"not committed in {task.meta['worktree']}: {', '.join(left[:10])}{more}: these would not land. "
+                     f"Have the worker commit or remove them (`claude attach {task.meta.get('writer', '?')}`)")
     report = task.sections.get("Report", "").strip()
     rd = dispatch.run_dir(ws, task.id)
     filed, record = hooks.has_report(task, rd), hooks.read_record(rd) or {}

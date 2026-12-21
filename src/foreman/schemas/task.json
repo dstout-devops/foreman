@@ -38,6 +38,9 @@
     "writer": {
       "type": "string"
     },
+    "started": {
+      "type": "string"
+    },
     "lease_until": {
       "type": "string"
     },

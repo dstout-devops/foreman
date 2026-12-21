@@ -3,6 +3,7 @@ role = "worker"
 effort = "high"
 permission_mode = "auto"
 max_turns = 200
+max_hours = 8         # then it is told to stop and report
 hooks = ["write-scope", "steer", "kill-switch", "report-check"]
 
 [permissions]
