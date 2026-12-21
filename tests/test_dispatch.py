@@ -205,3 +205,38 @@ def test_again_failure_restores_the_previous_round(git_ws):
     t = parse(ws.ledger_path("tasks") / "a.md")
     assert t.status == "blocked" and t.meta["branch"] == "worktree-a" and t.meta["session"] == "s1"
     assert "round" not in t.meta and t.meta["blocked_on"] == "worker ended"
+
+
+def test_the_profile_decides_the_model_and_the_task_records_it(workspace, monkeypatch):
+    monkeypatch.setattr(dispatch, "claude_version", lambda exe: "2.1.354")
+    (workspace.root / "profiles" / "p.toml").write_text(
+        'extends = "worker-default"\nmodel = "m-1"\nfallback_model = "m-2,m-3"\neffort = "low"\n', encoding="utf-8")
+    ready(workspace, profile="p")
+    ready(workspace, "b", profile="p", writes=["docs/**"])
+    ws = workspace.load()
+    argv = dispatch.plan(ws, "a").argv
+    for flag, value in (("--model", "m-1"), ("--fallback-model", "m-2,m-3"), ("--effort", "low")):
+        assert argv[argv.index(flag) + 1] == value
+
+    dispatch.dispatch(ws, "a", launch=lambda a, c: "s1", commit=False)
+    t = parse(ws.ledger_path("tasks") / "a.md")
+    assert (t.meta["model"], t.meta["effort"], t.meta["claude_version"]) == ("m-1", "low", "2.1.354")
+
+    def boom(argv, cwd):
+        raise dispatch.DispatchError("no")
+    with pytest.raises(dispatch.DispatchError):
+        dispatch.dispatch(ws, "b", launch=boom, commit=False)
+    b = parse(ws.ledger_path("tasks") / "b.md")
+    assert b.status == "ready" and not set(dispatch.CLAIM_KEYS) & set(b.meta)
+
+
+def test_a_round_does_not_keep_the_last_ones_model(git_ws, monkeypatch):
+    monkeypatch.setattr(dispatch, "claude_version", lambda exe: "")
+    (git_ws.root / "profiles" / "bare.toml").write_text('role = "worker"\n', encoding="utf-8")
+    ws = _round_one(git_ws, base="main", profile="bare", model="old", effort="max", claude_version="1.0.0")
+    p = dispatch.dispatch(ws, "a", launch=lambda a, c: "s2", again=True, agents=[])
+    assert "--model" not in p.argv and not {"model", "effort", "claude_version"} & set(p.task.meta)
+
+
+def test_claude_version_never_stops_a_dispatch(tmp_path):
+    assert dispatch.claude_version(str(tmp_path / "missing")) == ""

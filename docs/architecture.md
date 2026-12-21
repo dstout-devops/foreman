@@ -7,7 +7,7 @@
 | **Workspace** (its own repo, one per portfolio) | `workspace.toml`, `repos/*.toml`, `profiles/*.toml`, the ledger (`board/`, `plans/`, `decisions/`, `handoff/`), `CONSTRAINTS.md` | Yes: all project knowledge is configuration here. |
 | **Product repos** | their own code, CLAUDE.md, rules, hooks, checks; optionally `.foreman/repo.toml` | Unchanged by foreman, except the optional override file. |
 
-A workspace pins an engine range (`engine = ">=0.1,<0.2"`); `foreman doctor` checks it.
+A workspace pins an engine range (`engine = ">=0.2,<0.3"`); `foreman doctor` checks it.
 
 ## Roles
 - **Coordinator**: a Claude Code session opened in the workspace. Plans, routes, judges, writes the ledger. Disposable:
@@ -79,8 +79,9 @@ A managed checkout is new to Claude Code, so `foreman doctor` will report it unt
 2. Writes `.foreman/run/<id>/settings.json`: merged permissions, env (`FOREMAN_ROLE=worker`, workspace, repo,
    profile, task), and the profile's worker hooks.
 3. Claims the task (`claimed`, writer `foreman-<id>`, lease, branch `worktree-<id>`, worktree path), commits, then
-   runs `claude --bg --name foreman-<id> --worktree <id> --settings <file> --add-dir <workspace> "<prompt>"` from the
-   repo's main checkout, and records the session id (`working`). A launch failure puts the task back to `ready`.
+   runs `claude --bg --name foreman-<id> --worktree <id> --settings <file> --add-dir <workspace> --model <m> --effort <e> "<prompt>"` from the
+   repo's main checkout, and records the session id (`working`).
+   The task also records the model, effort and Claude Code version, and `land review` adds each verdict beside them. A launch failure puts the task back to `ready`.
 
 Measured on Windows (Claude Code 2.1.334), and why it is built this way:
 - A background session refuses an untrusted folder, and trust does not carry into a worktree folder made by hand.

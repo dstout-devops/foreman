@@ -169,3 +169,20 @@ def test_steer_says_when_the_worker_has_already_reported(workspace, capsys):
     rd = dispatch.run_dir(workspace.load(), "a")
     (rd / hooks.RECORD).write_text('{"filed": true}', encoding="utf-8")
     assert "dispatch a --again" in run(capsys, "-w", str(workspace.root), "steer", "a", "one more")[1]
+
+
+def test_dry_run_and_explain_show_model_and_effort(workspace, capsys):
+    workspace.task("a", status="ready", writes=["src/**"])
+    out = run(capsys, "-w", str(workspace.root), "dispatch", "a", "--dry-run")[1]
+    assert "model: opus, effort: medium" in out and "--model opus" in out and "--effort medium" in out
+    out = run(capsys, "-w", str(workspace.root), "explain", "--repo", "app", "--profile", "worker-small")[1]
+    assert "model: sonnet, effort: medium" in out
+
+
+def test_doctor_says_when_profiles_do_not_decide_the_model(workspace):
+    from foreman import doctor
+    assert [c.status for c in doctor.model_checks(workspace.load(), {})] == ["ok"]
+    (workspace.root / "profiles" / "bare.toml").write_text('effort = "low"\n', encoding="utf-8")
+    checks = doctor.model_checks(workspace.load(), {"CLAUDE_CODE_EFFORT_LEVEL": "max"})
+    assert [c.status for c in checks] == ["warn", "warn"]
+    assert "sets no model:" in checks[0].detail and "overrides" in checks[1].detail

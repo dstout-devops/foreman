@@ -1,5 +1,6 @@
 description = "A worker that investigates and reports, and changes no files"
 extends = "worker-default"
+model = "sonnet"
 effort = "medium"
 disallowed_tools = ["Edit", "Write", "NotebookEdit"]
 hooks = ["steer", "kill-switch", "report-check"]

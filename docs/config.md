@@ -7,14 +7,14 @@ typo never silently does nothing. Paths in TOML may use forward slashes on Windo
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `name` | string, `^[a-z0-9][a-z0-9-]*$` | required | the workspace's name |
-| `engine` | version range | required | engine versions this workspace works with, e.g. `">=0.1,<0.2"` (`>=`, `>`, `<=`, `<`, `==`) |
+| `engine` | version range | required | engine versions this workspace works with, e.g. `">=0.2,<0.3"` (`>=`, `>`, `<=`, `<`, `==`) |
 | `description` | string | | |
 | `repos_dir` | string | `.foreman/repos` | where a repo with a `remote` and no `path` is checked out, as `<repos_dir>/<name>`; `.foreman/local.toml` can replace it for one machine |
 | `default_profile` | string | `worker-default` | profile for repos that name none; must exist in `profiles/` |
 | `warn_total_writers` | int ≥1 | 4 | the board and lint warn above this many writing tasks across all repos |
 | `landing` | `pr` \| `pr-owner-merges` \| `local-merge` | | default landing mode for repos |
 | `[ledger]` | table | see below | where the ledger lives, relative to the workspace root |
-| `[rotation]` | `block_precompact_when_dirty` (bool, default true), `rotate_on_milestone` (bool) | | the PreCompact hook refuses `/compact` (never an automatic compaction) while the workspace has uncommitted paths; `/foreman:rotate` is suggested at milestones |
+| `[rotation]` | `block_precompact_when_dirty` (bool, default true) | | the PreCompact hook refuses `/compact` (never an automatic compaction) while the workspace has uncommitted paths |
 | `[full_runs]` | `every_merges`, `max_age_h` (int) | | default trigger for a repo's full tier after merge |
 | `[brief]` | `max_chars` (int ≥500) | 8000 | cap on `foreman brief` |
 | `[resources.<name>]` | `capacity` (int ≥1), `description` | | an exclusive resource: at most `capacity` writing tasks may use it |
@@ -40,7 +40,6 @@ The file name is the repo's name in tasks.
 | `profile` | string | workspace `default_profile` | the worker profile for this repo |
 | `landing` | landing mode | workspace `landing` | |
 | `uses_resources` | array of `{ resource, globs }` | | a task whose `writes` may overlap `globs` uses `resource` |
-| `[worktree]` | `base_ref`, `setup` (strings) | | what new worktrees branch from; a command to prepare one |
 | `[tiers]` | see Tiers | | |
 | `escalate` | globs | | any changed path matching one forces `full` before merge |
 | `[full]` | `command`, `checkout`, `every_merges`, `max_age_h` | | the full tier after merge: what runs, in which dedicated checkout, how often |
@@ -196,15 +195,21 @@ two machines hosting one repo never remove each other's registrations.
 | `extends` | profile name | inherit; tables merge, lists concatenate, scalars override; cycles are errors |
 | `description` | string | |
 | `role` | `worker` \| `reviewer` \| `coordinator` | sets `FOREMAN_ROLE` |
-| `model` | string | written as the settings' `model` |
-| `effort` | `low` … `max` | passed at dispatch |
+| `model` | string | passed at dispatch as `--model`, which wins over `ANTHROPIC_MODEL`. An alias (`opus`, `sonnet`) moves when Claude Code does; a full model id stays put |
+| `fallback_model` | string | passed as `--fallback-model`: comma-separated models for a turn when the main one is overloaded or unavailable. The task still records `model` |
+| `effort` | `low` … `max` | passed at dispatch. The variable `CLAUDE_CODE_EFFORT_LEVEL` wins over it; `foreman doctor` warns when it is set |
 | `permission_mode` | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` | the settings' `permissions.defaultMode` |
 | `max_hours` | number ≥0.1, 8 | hours from dispatch, by the clock, after which the reconciler stops the worker (needs the `kill-switch` hook and `foreman reconcile` running): its tools are refused and it ends with its Report. The count starts again when a worker that waited for input is answered |
-| `max_turns`, `max_budget_usd` | int, number | limits for print-mode runs; background workers do not take them |
 | `allowed_tools`, `disallowed_tools` | strings | tool allow and deny lists |
 | `hooks` | `write-scope`, `steer`, `kill-switch`, `report-check` | which worker hooks `foreman dispatch` writes into the worker's settings |
-| `plugins`, `add_dirs` | strings | extra plugins and directories for the worker |
+| `add_dirs` | strings | extra directories for the worker |
 | `[permissions]` | see Permissions | |
+
+### Removed in 0.2.0
+These were accepted and read by nothing, so a workspace could look limited when it was not. Each is now an error that
+says what to do: `max_turns`, `max_budget_usd` and `plugins` in a profile, `[worktree]` in a repo file,
+`rotate_on_milestone` in `workspace.toml`. New workspaces no longer get `profiles/reviewer.toml` or
+`profiles/coordinator.toml`: the reviewer is the plugin's agent, and a coordinator is the owner's own session.
 
 ## Permissions
 The same table in workspace, repo and profile files:
@@ -235,6 +240,8 @@ a worker would be started with.
 | `base` | a ref (branch, tag, commit) the worker's worktree branches from instead of the default branch; dispatch gives the worker a WorktreeCreate hook for it, and `land check` judges scope and tier on the commits after it |
 | `round`, `previous_branches` | set by `foreman dispatch --again`, never by hand: the round the current worker is on (2 and up) and the earlier rounds' branches, oldest first. The newest is the base of the current round's branch; `base` stays what landing judges scope from |
 | `writer`, `session`, `started`, `lease_until`, `branch`, `worktree` | set by `foreman dispatch`; `started` is what the profile's `max_hours` counts from |
+| `model`, `effort`, `claude_version` | set by `foreman dispatch`: what the current round was started with. With the version, an alias names one model |
+| `reviews` | set by `foreman land review`, one line per verdict: the round, the verdict, and the model, effort and Claude Code version it judged |
 | `pr` | set by `foreman land open` |
 | `plan` | path of the plan it belongs to |
 | `blocked_on` | who or what it waits for |

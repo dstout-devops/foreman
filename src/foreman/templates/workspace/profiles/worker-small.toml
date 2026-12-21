@@ -1,0 +1,4 @@
+description = "A worker for small, fully specified changes, on a cheaper model: name it in a task's `profile`"
+extends = "worker-default"
+model = "sonnet"
+effort = "medium"

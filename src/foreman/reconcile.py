@@ -123,7 +123,7 @@ def _workers(ws: Workspace, tick: Tick, tasks: list[Task], agents: list[dict], n
         lease = ledger._parse_time(t.meta.get("lease_until", "") or "")
         if agent is None:
             if t.status == "claimed" and not t.meta.get("session") and lease and lease < now:
-                for k in ("writer", "lease_until", "branch", "worktree", "started"):
+                for k in dispatch.CLAIM_KEYS:
                     t.meta.pop(k, None)
                 write(t)
                 _set(ws, tick, t, "ready", "claimed but never started, lease expired")

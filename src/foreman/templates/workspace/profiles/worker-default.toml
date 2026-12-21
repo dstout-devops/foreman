@@ -1,8 +1,8 @@
 description = "A worker that writes code in one product-repo worktree, within its task's `writes`"
 role = "worker"
-effort = "high"
+model = "opus"        # an alias: the newest of its family that this Claude Code knows; a full model id pins one
+effort = "medium"     # raise it where `reviews` on the tasks show it pays
 permission_mode = "auto"
-max_turns = 200
 max_hours = 8         # then it is told to stop and report
 hooks = ["write-scope", "steer", "kill-switch", "report-check"]
 

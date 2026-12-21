@@ -11,7 +11,6 @@ landing = "pr-owner-merges"  # pr | pr-owner-merges | local-merge
 
 [rotation]
 block_precompact_when_dirty = true  # refuse /compact while ledger files are uncommitted
-rotate_on_milestone = true
 
 [full_runs]
 every_merges = 5   # run a repo's full tier after this many merges to its default branch...

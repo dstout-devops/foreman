@@ -7,7 +7,7 @@ from foreman.config import ConfigError, load
 def test_fresh_workspace_loads(workspace):
     ws = workspace.load()
     assert ws.name == "test-ws"
-    assert set(ws.profiles) == {"worker-default", "worker-readonly", "reviewer", "coordinator"}
+    assert set(ws.profiles) == {"worker-default", "worker-readonly", "worker-small"}
     assert set(ws.repos) == {"app"}
     assert ws.repos["app"].max_writers == 2
 
@@ -53,7 +53,7 @@ def test_profile_extends_merges(workspace):
     ws = workspace.load()
     ro = ws.resolved_profile("worker-readonly")
     assert ro["role"] == "worker"                    # inherited
-    assert ro["effort"] == "medium"                  # overridden
+    assert ro["model"] == "sonnet"                   # overridden
     assert "Edit" in ro["disallowed_tools"]
     assert ro["_chain"] == ["worker-readonly", "worker-default"]
 
@@ -91,3 +91,21 @@ def test_missing_repo_path_is_a_warning(workspace, tmp_path):
     workspace.write_repo("ghost", path=tmp_path / "nowhere")
     ws = workspace.load()
     assert any("ghost.toml: path" in w for w in ws.warnings)
+
+
+@pytest.mark.parametrize("path, line, hint", [
+    ("profiles/worker-default.toml", "max_turns = 200", "max_hours"),
+    ("profiles/worker-default.toml", "max_budget_usd = 5", "max_hours"),
+    ("profiles/worker-default.toml", 'plugins = ["x"]', "plugin_dir"),
+    ("repos/app.toml", 'worktree = { setup = "make" }', "`base`"),
+    ("workspace.toml", "rotate_on_milestone = true", "/foreman:rotate"),
+])
+def test_a_removed_key_says_what_to_do(workspace, path, line, hint):
+    f = workspace.root / path
+    text = f.read_text(encoding="utf-8")
+    text = text.replace("[rotation]\n", f"[rotation]\n{line}\n") if "rotate" in line else f"{line}\n{text}"
+    f.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError) as e:
+        workspace.load()
+    assert len(e.value.problems) == 1
+    assert f"{line.split(' ')[0]!r} was removed: delete it" in e.value.problems[0] and hint in e.value.problems[0]

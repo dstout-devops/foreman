@@ -1,7 +1,7 @@
 """A small JSON Schema validator: the subset foreman's own schemas use, with no dependencies.
 
 Supported: type, required, properties, additionalProperties (bool or schema), enum, items, pattern, minLength,
-minimum, and $ref to "#/$defs/x" (same file) or "<schema-id>#/$defs/x" (another file in schemas/).
+minimum, removed ({key: what to do instead}: names a key foreman used to accept), and $ref to "#/$defs/x" (same file) or "<schema-id>#/$defs/x" (another file in schemas/).
 """
 from __future__ import annotations
 
@@ -76,6 +76,8 @@ def _check(value, schema: dict, doc_id: str, path: str, errors: list[str]) -> No
             sub = f"{path}.{key}" if path else key
             if key in props:
                 _check(item, props[key], doc_id, sub, errors)
+            elif key in schema.get("removed", {}):
+                errors.append(f"{where}: {key!r} was removed: {schema['removed'][key]}")
             elif extra is False:
                 errors.append(f"{where}: unknown key {key!r}")
             elif isinstance(extra, dict):

@@ -156,6 +156,25 @@ def mark_review(ws: Workspace, task_id: str) -> Task:
     return task
 
 
+VERDICTS = ("PASS", "NEEDS_WORK")
+
+
+def record_review(ws: Workspace, task_id: str, verdict: str) -> str:
+    """Note a reviewer's verdict on the task beside the model and effort that did the work, so that profiles can be
+    tuned by what passed. Returns the line."""
+    if verdict not in VERDICTS:
+        raise LandError(f"verdict {verdict!r} is not one of {', '.join(VERDICTS)}")
+    task = _load(ws, task_id)
+    if task.status not in ("working", "review", "landing", "blocked"):
+        raise LandError(f"status is {task.status!r}: there is no worker's branch to judge")
+    line = (f"round {task.meta.get('round') or 1}: {verdict}; model {task.meta.get('model', '?')}, effort "
+            f"{task.meta.get('effort', '?')}, claude {task.meta.get('claude_version', '?')}")
+    task.meta["reviews"] = [*task.meta.get("reviews", []), line]
+    task.meta["updated"] = ops.now_iso()
+    write(task)
+    return line
+
+
 def open_pr(ws: Workspace, task_id: str, body: str | None = None, runner=subprocess.run) -> str:
     """Push the branch and open a PR (landing modes pr and pr-owner-merges). Returns the PR URL."""
     task = _load(ws, task_id)

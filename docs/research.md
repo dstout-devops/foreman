@@ -91,7 +91,14 @@ Jules shuts on 2026-12-31; Gemini CLI was folded into Antigravity; Terragon, Cry
 Town "burned down" on a model change. What carries across: git, files, CLAUDE.md / AGENTS.md, skills, agent
 frontmatter, hooks, headless JSON.
 
-## 3. Claude Code primitives foreman builds on (as of 2.1.334)
+## 3. Claude Code primitives foreman builds on
+Agent view, worktrees, model and effort were checked against the docs on 2026-12-21 (Claude Code 2.1.354); the other
+entries are as of 2.1.334.
+- Model, first wins: `/model`, `--model`, `ANTHROPIC_MODEL`, the settings' `model`. Effort: `CLAUDE_CODE_EFFORT_LEVEL`,
+  a level picked in the session, `--effort`, settings, the model's default
+  ([model configuration](https://code.claude.com/docs/en/model-config)). A plugin's agent cannot set `hooks`,
+  `mcpServers` or `permissionMode` ([subagents](https://code.claude.com/docs/en/sub-agents)).
+- A background session keeps its model, effort and launch flags when its supervisor restarts it.
 - Hooks: `SessionStart` (matchers startup, resume, clear, compact, fork) can inject context; `PreCompact` can block
   compaction or steer its summary; `Stop`, `SubagentStop`, `TaskCompleted` can block. Path rules and nested CLAUDE.md
   do not survive compaction ([hooks](https://code.claude.com/docs/en/hooks),
@@ -120,6 +127,15 @@ frontmatter, hooks, headless JSON.
 - `claude agents --json --all` reports `status` (idle, ...) and `state` (done, blocked, ...) per session;
   `claude rm` refuses a worktree with unpushed commits unless given its `--discard-unpushed` token.
 - In `claude -p`, `/compact` is sent as a prompt: PreCompact cannot be exercised headless.
+
+## 3c. Measured here (2026-12-21, Linux, Claude Code 2.1.354)
+`claude -p` with a worker's settings, against a local stand-in for the API that recorded each request. No background
+session was run.
+- `ANTHROPIC_MODEL` wins over the settings' `model`; `--model` wins over both.
+- `CLAUDE_CODE_EFFORT_LEVEL` wins over `--effort`.
+- A plugin agent's `model` and `effort` are honoured. Without `effort`, the reviewer ran at `medium`.
+- `onFailure: "block"` in a `--settings` file refuses the call when the hook exits 1 or its program does not exist.
+- A deny of `git push*` also refuses `cd . && git push`.
 
 ## 4. What was evaluated and not adopted
 - **Graphify** (code knowledge graph): watch. No Unity asset indexing, its graphs never refresh in linked worktrees

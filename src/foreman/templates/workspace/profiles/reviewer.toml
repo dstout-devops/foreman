@@ -1,6 +1,0 @@
-description = "A clean-context reviewer: sees a diff and the task's Validation, changes nothing"
-role = "reviewer"
-effort = "high"
-permission_mode = "default"
-max_turns = 40
-disallowed_tools = ["Edit", "Write", "NotebookEdit"]
