@@ -10,6 +10,7 @@
     "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]},
     "permission_mode": {"type": "string", "enum": ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"]},
     "max_turns": {"type": "integer", "minimum": 1},
+    "max_hours": {"type": "number", "minimum": 0.1},
     "max_budget_usd": {"type": "number", "minimum": 0},
     "allowed_tools": {"$ref": "common#/$defs/strings"},
     "disallowed_tools": {"$ref": "common#/$defs/strings"},

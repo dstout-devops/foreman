@@ -5,7 +5,7 @@ description: Review and land a foreman worker's branch - mechanical checks, a cl
 # Land a worker's branch
 
 1. **Mechanical check**: `foreman land check <id>`. It fails on: no branch or no commits; paths changed outside
-   `writes`; conflicts with the default branch; no Report from this round. It warns when the change needs a higher tier than
+   `writes`; conflicts with the default branch; no Report from this round; files left uncommitted in the worktree. It warns when the change needs a higher tier than
    planned (or `full`, from an escalation path) when the Report names no command, and when the branch has moved since the Report. A scope breach is sent back,
    not waved through.
 2. **Evidence**: run the `evidence-checker` agent with the task file and the branch. It answers whether the

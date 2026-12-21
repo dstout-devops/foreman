@@ -14,7 +14,7 @@ WRITING = ("claimed", "working")                     # count against a repo's ma
 IN_FLIGHT = ("claimed", "working", "review", "landing")  # their branches are unmerged: writes must not overlap
 OPEN = ("draft", "ready") + IN_FLIGHT + ("blocked",)
 SECTIONS = ("Brief", "Validation", "Report", "Landed meanwhile")
-KEY_ORDER = ("id", "title", "repo", "status", "tier", "profile", "writer", "session", "lease_until", "branch", "worktree", "pr",
+KEY_ORDER = ("id", "title", "repo", "status", "tier", "profile", "writer", "session", "started", "lease_until", "branch", "worktree", "pr",
              "writes", "reads", "depends_on", "plan", "blocked_on", "created", "updated")
 
 

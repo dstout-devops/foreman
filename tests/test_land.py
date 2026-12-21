@@ -21,8 +21,8 @@ def branch_with(repo, name, files, base="main"):
 REPORT = "Branch b; ran `make test`: 3 passed."
 
 
-def working(workspace, tid="a", branch="b", writes=("src/**",), report=REPORT, status="working"):
-    p = workspace.task(tid, status=status, writer="s", branch=branch, writes=list(writes))
+def working(workspace, tid="a", branch="b", writes=("src/**",), report=REPORT, status="working", **meta):
+    p = workspace.task(tid, status=status, writer="s", branch=branch, writes=list(writes), **meta)
     if report:
         p.write_text(p.read_text(encoding="utf-8").replace("## Report\n", f"## Report\n{report}\n"), encoding="utf-8")
     return p
@@ -178,3 +178,26 @@ def test_nobody_is_told_to_rebase(workspace):
     assert "Rebase on" not in parse(ws.root / "board" / "tasks" / "sib.md").sections["Landed meanwhile"]
     assert "Do not rebase" in (dispatch.run_dir(ws, "sib") / "STEER.md").read_text(encoding="utf-8")
     assert "Never push, rebase" in dispatch.PROMPT
+
+
+def test_check_refuses_uncommitted_files(workspace, tmp_path):
+    repo = workspace.repo_path
+    branch_with(repo, "b", {"src/new.py": "n\n"})
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", str(wt), "b")
+    working(workspace, worktree=wt.as_posix())
+
+    def errors():
+        return "\n".join(str(f) for f in land.check(workspace.load(), "a", fetch=False).findings if f.level == "error")
+
+    assert errors() == ""
+    (wt / "src" / "new.py").write_text("changed\n", encoding="utf-8")
+    (wt / "src" / "caf\u00e9.py").write_text("x\n", encoding="utf-8")
+    assert "src/new.py, src/caf\u00e9.py: these would not land" in errors()
+    # a folder that is no longer a worktree says nothing about the branch, and neither does a missing one
+    left = repo / ".claude" / "worktrees" / "a"
+    left.mkdir(parents=True)
+    (left / "junk").write_text("x", encoding="utf-8")
+    for where in (left, tmp_path / "gone"):
+        working(workspace, worktree=where.as_posix())
+        assert errors() == ""

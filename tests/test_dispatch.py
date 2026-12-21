@@ -26,7 +26,7 @@ def test_plan_renders_settings_and_command(workspace):
     assert args[:3] == ["-m", "foreman.hooks", "worker-pre-tool"] and args[4] == "a"
     assert "Stop" in hooks and "PostToolUse" in hooks
     assert p.settings["env"]["FOREMAN_TASK"] == "a"
-    assert "Bash(git push --force*)" in p.settings["permissions"]["deny"]
+    assert "Bash(git push*)" in p.settings["permissions"]["deny"]
 
 
 def test_plan_refuses_overlap_caps_and_deps(workspace):
@@ -168,6 +168,7 @@ def test_again_starts_the_next_round_from_the_previous_branch(git_ws):
     t = parse(ws.ledger_path("tasks") / "a.md")
     assert t.status == "working" and t.meta["session"] == "9f00aa11"
     assert t.meta["branch"] == "worktree-a-r2" and t.meta["round"] == 2
+    assert t.meta["started"] == t.meta["updated"]
     assert t.meta["previous_branches"] == ["worktree-a"] and t.meta["base"] == "main"
     assert "blocked_on" not in t.meta
     i = seen["argv"].index("--worktree")

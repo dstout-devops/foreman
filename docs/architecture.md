@@ -98,7 +98,10 @@ Measured on Windows (Claude Code 2.1.334), and why it is built this way:
 - `env` from `--settings` reaches the session's tools. Hooks get the workspace and task as arguments instead, so
   nothing depends on hook environments.
 
-Worker hooks live in the worker's settings, not the plugin, so other sessions never pay for a PreToolUse hook:
+Worker hooks live in the worker's settings, not the plugin, so other sessions never pay for a PreToolUse hook. The
+PreToolUse guard refuses the call when it cannot check it: it exits 2 on an error of its own, and `onFailure: "block"`
+covers a Python that does not start or a timeout. It reads only the run directory and, for edits, the task file, so a
+broken `workspace.toml` does not stop running workers. The other hooks let the session go on when they fail.
 
 | Hook | Event | Does |
 |---|---|---|
@@ -117,7 +120,7 @@ outside `writes` fail it).
 
 `foreman land check <id>`: the branch exists and has commits; every changed path is in `writes`; the change's tier
 (a higher one than planned, or `full` from an escalation path, warns); no conflict with the default branch (`git
-merge-tree`); the Report is this round's, names a command, and was filed at the branch's last commit (else it warns). `land open` pushes and opens a PR (modes `pr`,
+merge-tree`); the Report is this round's, names a command, and was filed at the branch's last commit (else it warns); nothing in the worktree is left uncommitted. `land open` pushes and opens a PR (modes `pr`,
 `pr-owner-merges`); `local-merge` repos are merged by the owner. `land done` needs the PR merged (or the branch an
 ancestor of the default branch), marks the task done, appends a line to `## Landed meanwhile` of every other
 in-flight task in the repo, and steers their live workers.
@@ -128,6 +131,7 @@ in-flight task in the repo, and steers their live workers.
 | Worker session | Task becomes |
 |---|---|
 | running (`status` busy, `state` working) | lease renewed once under half is left; `working` again if the reconciler had blocked it |
+| running longer than its profile's `max_hours` | stopped as by `foreman stop`: it ends with its Report |
 | `state` done, or waiting for an answer, with this round's Report filed | `review` (land it; the Report holds the questions) |
 | `state` done, no Report, its own background work still running | unchanged until the lease runs out |
 | `state` done, no Report | `blocked` (`worker: ... ended without a Report`) |

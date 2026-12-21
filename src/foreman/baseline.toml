@@ -1,8 +1,8 @@
 # The engine's baseline permissions: the first layer of every worker's settings, under the workspace, repo,
 # profile and task layers. Deny always wins over allow and ask from any layer.
 #
-# What is here cannot be taken back if an agent gets it wrong once: history rewrites, force pushes, merges (a
-# person or the landing step merges), deleting branches, repos or untracked work. `*_commands` entries are shell
+# What is here cannot be taken back if an agent gets it wrong once: history rewrites, pushes and pull requests
+# (landing makes them, from the coordinator), merges (a person's), deleting branches, repos or untracked work. `*_commands` entries are shell
 # command globs, expanded to both Bash(...) and PowerShell(...) rules, because the two tools match separately.
 
 [permissions]
@@ -14,13 +14,9 @@ deny_commands = [
   "git stash drop*",
   "git stash clear*",
   "git branch -D *",
-  "git push --force*",
-  "git push -f*",
-  "git push * --force*",
-  "git push * -f*",
-  "git push origin main*",
-  "git push origin master*",
+  "git push*",
   "git rebase -i*",
+  "gh pr create*",
   "gh pr merge *",
   "gh api *merge*",
   "gh repo delete *",

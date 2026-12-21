@@ -199,6 +199,7 @@ two machines hosting one repo never remove each other's registrations.
 | `model` | string | written as the settings' `model` |
 | `effort` | `low` … `max` | passed at dispatch |
 | `permission_mode` | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` | the settings' `permissions.defaultMode` |
+| `max_hours` | number ≥0.1, 8 | hours from dispatch, by the clock, after which the reconciler stops the worker (needs the `kill-switch` hook and `foreman reconcile` running): its tools are refused and it ends with its Report. The count starts again when a worker that waited for input is answered |
 | `max_turns`, `max_budget_usd` | int, number | limits for print-mode runs; background workers do not take them |
 | `allowed_tools`, `disallowed_tools` | strings | tool allow and deny lists |
 | `hooks` | `write-scope`, `steer`, `kill-switch`, `report-check` | which worker hooks `foreman dispatch` writes into the worker's settings |
@@ -217,6 +218,8 @@ ask_commands = []
 deny_commands = ["make test-all*"]
 ```
 Layers, lowest first: engine baseline → workspace → repo → profile. Deny wins over allow and ask from any layer.
+The baseline denies pushing and opening or merging pull requests: landing pushes, from the coordinator. Rules match
+command text, so an unusual spelling (`git -C <dir> push`) gets past them; they stop slips, not a determined worker.
 `foreman explain <task>` (or `--repo R --profile P`) shows every rule with its source; `--json` prints the settings
 a worker would be started with.
 
@@ -231,7 +234,7 @@ a worker would be started with.
 | `profile` | overrides the repo's profile |
 | `base` | a ref (branch, tag, commit) the worker's worktree branches from instead of the default branch; dispatch gives the worker a WorktreeCreate hook for it, and `land check` judges scope and tier on the commits after it |
 | `round`, `previous_branches` | set by `foreman dispatch --again`, never by hand: the round the current worker is on (2 and up) and the earlier rounds' branches, oldest first. The newest is the base of the current round's branch; `base` stays what landing judges scope from |
-| `writer`, `session`, `lease_until`, `branch`, `worktree` | set by `foreman dispatch` |
+| `writer`, `session`, `started`, `lease_until`, `branch`, `worktree` | set by `foreman dispatch`; `started` is what the profile's `max_hours` counts from |
 | `pr` | set by `foreman land open` |
 | `plan` | path of the plan it belongs to |
 | `blocked_on` | who or what it waits for |
