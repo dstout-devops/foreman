@@ -61,9 +61,17 @@ def test_session_start_reports_config_errors(workspace, capsys):
 
 def test_pre_compact_blocks_when_dirty(git_ws, capsys):
     git_ws.task("a")
+    for payload in ({"trigger": "manual"}, {}):
+        _, out, _ = call("pre-compact", {"cwd": str(git_ws.root), **payload}, capsys)
+        decision = json.loads(out)
+        assert decision["decision"] == "block" and "board/tasks/a.md" in decision["reason"]
+
+
+def test_pre_compact_never_blocks_an_automatic_one(git_ws, capsys):
+    git_ws.task("a")
     _, out, _ = call("pre-compact", {"cwd": str(git_ws.root), "trigger": "auto"}, capsys)
-    decision = json.loads(out)
-    assert decision["decision"] == "block" and "board/tasks/a.md" in decision["reason"]
+    assert out.startswith("This is a foreman coordinator session")
+    assert "uncommitted changes" in out and "board/tasks/a.md" in out
 
 
 def test_pre_compact_steers_when_clean(git_ws, capsys):

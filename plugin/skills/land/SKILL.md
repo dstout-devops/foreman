@@ -5,8 +5,8 @@ description: Review and land a foreman worker's branch - mechanical checks, a cl
 # Land a worker's branch
 
 1. **Mechanical check**: `foreman land check <id>`. It fails on: no branch or no commits; paths changed outside
-   `writes`; conflicts with the default branch; an empty Report. It warns when the change needs a higher tier than
-   planned (or `full`, from an escalation path) and when the Report names no command. A scope breach is sent back,
+   `writes`; conflicts with the default branch; no Report from this round. It warns when the change needs a higher tier than
+   planned (or `full`, from an escalation path) when the Report names no command, and when the branch has moved since the Report. A scope breach is sent back,
    not waved through.
 2. **Evidence**: run the `evidence-checker` agent with the task file and the branch. It answers whether the
    Report's checks are real (the commands exist for this tier, the results are plausible, nothing was weakened). If
@@ -22,7 +22,8 @@ description: Review and land a foreman worker's branch - mechanical checks, a cl
      the owner the PR, the tier, and the review verdict.
    - `local-merge`: tell the owner the branch to merge; foreman does not merge.
 6. **Once merged**: `foreman land done <id>`. It marks the task done and appends a note to every other in-flight
-   task in the repo (`## Landed meanwhile`), steering live workers to rebase. Then `foreman commit`.
+   task in the repo (`## Landed meanwhile`), telling live workers. They do not rebase: if a branch then
+   conflicts, `land check` says so and the next round merges the default branch. Then `foreman commit`.
 7. The repo's full tier runs after merge, per its `[full]` policy: `foreman full <repo> --due`, then
    `foreman full <repo>`. A red run bisects and raises a draft task. An escalated change runs it before merge:
    `foreman full <repo> --ref <branch>`.

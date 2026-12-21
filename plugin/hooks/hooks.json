@@ -1,5 +1,5 @@
 {
-  "description": "foreman coordinator hooks: re-inject the brief at session start and after compaction, refuse compaction while the workspace has uncommitted state, keep the ledger lint-clean at the end of each turn. Each exits at once outside a foreman workspace.",
+  "description": "foreman coordinator hooks: re-inject the brief at session start and after compaction, refuse /compact while the workspace has uncommitted state, keep the ledger lint-clean at the end of each turn. Each exits at once outside a foreman workspace.",
   "hooks": {
     "SessionStart": [
       {

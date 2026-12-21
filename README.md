@@ -60,7 +60,7 @@ foreman lint
 | `foreman land check\|open\|done <id>` | check a worker's branch (scope, tier, conflicts, evidence); push and open its PR; close it once merged and tell sibling tasks |
 
 Plugin (`/foreman:plan`, `dispatch`, `land`, `rotate`, `garden`, `onboard`; agents `reviewer` and `evidence-checker`; coordinator hooks): in a session whose directory is inside a
-workspace, the brief is injected at start, resume, `/clear` and after compaction; compaction is refused while the
+workspace, the brief is injected at start, resume, `/clear` and after compaction; `/compact` is refused while the
 workspace has uncommitted changes; each turn ends with the board regenerated and the ledger lint-clean. Outside a
 workspace the hooks do nothing. The hooks run `python`, which must be the Python foreman is installed in.
 

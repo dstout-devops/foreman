@@ -159,3 +159,13 @@ def test_tier_reads_the_worktree_it_is_called_from(workspace, capsys, tmp_path, 
     assert code == 0 and "app: seam" in out
     code, _, err = run(capsys, "-w", str(workspace.root), "tier", "app", "main..HEAD", "--at", str(tmp_path))
     assert code != 0 and "is not a checkout of app" in err
+
+
+def test_steer_says_when_the_worker_has_already_reported(workspace, capsys):
+    from foreman import dispatch, hooks
+    workspace.task("a", status="working", writer="s", writes=["src/**"])
+    code, out, _ = run(capsys, "-w", str(workspace.root), "steer", "a", "mind the gap")
+    assert code == 0 and "tries to end" in out and "note:" not in out
+    rd = dispatch.run_dir(workspace.load(), "a")
+    (rd / hooks.RECORD).write_text('{"filed": true}', encoding="utf-8")
+    assert "dispatch a --again" in run(capsys, "-w", str(workspace.root), "steer", "a", "one more")[1]

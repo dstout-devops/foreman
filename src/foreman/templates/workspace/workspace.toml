@@ -10,7 +10,7 @@ warn_total_writers = 4       # BOARD.md flags more writing tasks than this acros
 landing = "pr-owner-merges"  # pr | pr-owner-merges | local-merge
 
 [rotation]
-block_precompact_when_dirty = true  # refuse compaction while ledger files are uncommitted
+block_precompact_when_dirty = true  # refuse /compact while ledger files are uncommitted
 rotate_on_milestone = true
 
 [full_runs]

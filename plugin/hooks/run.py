@@ -17,7 +17,7 @@ except ImportError:
     else:
         # Not installed. Say so only where it matters: inside a workspace.
         import json
-        raw = sys.stdin.read()
+        raw = sys.stdin.buffer.read().decode("utf-8-sig", errors="replace")
         try:
             cwd = Path(json.loads(raw).get("cwd") or ".")
         except (ValueError, AttributeError):

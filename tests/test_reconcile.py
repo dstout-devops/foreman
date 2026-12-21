@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from foreman import reconcile
+from foreman import dispatch, hooks, reconcile
 from foreman.tasks import parse
 
 NOW = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
@@ -110,3 +110,47 @@ def test_tick_commits(git_ws):
     ops.commit(git_ws.load(), "seed")
     t = reconcile.tick(git_ws.load(), agents=[agent("s1", state="done")], now=NOW)
     assert t.committed and ops.dirty(git_ws.load()) == []
+
+
+def filed(workspace, tid, **record):
+    import json
+    rd = dispatch.run_dir(workspace.load(), tid)
+    rd.mkdir(parents=True, exist_ok=True)
+    (rd / hooks.RECORD).write_text(json.dumps({"filed": False, "commit": "", "waiting": [], **record}), encoding="utf-8")
+
+
+def test_foremans_own_note_is_not_a_report(workspace):
+    working(workspace, "a", "s1", report=f"{hooks.NO_REPORT}. Read its session: `claude logs s1`.)")
+    tick(workspace, [agent("s1", state="done")])
+    assert "ended without a Report" in status(workspace, "a").meta["blocked_on"]
+    assert not tick(workspace, [agent("s1", state="done")]).actions  # said once, not on every tick
+
+
+def test_an_earlier_rounds_report_is_not_this_rounds(workspace):
+    working(workspace, "a", "s1", report="Ran `make`: ok.", round=2)
+    working(workspace, "b", "s2", report="Ran `make`: ok.", round=2)
+    filed(workspace, "b", filed=True)
+    tick(workspace, [agent("s1", state="done"), agent("s2", state="done")])
+    assert status(workspace, "a").status == "blocked" and status(workspace, "b").status == "review"
+
+
+def test_a_report_that_ends_in_questions_goes_to_review(workspace):
+    report = "Ran `make`: ok. Question for the owner: A or B?"
+    working(workspace, "a", "s1", report=report)
+    working(workspace, "b", "s2", report=report)
+    working(workspace, "c", "s3", report=report, status="blocked", blocked_on="worker: foreman-s3 waits for input")
+    t = tick(workspace, [agent("s1", state="blocked"),
+                         {**agent("s2", state="blocked"), "waitingFor": "permission prompt"},
+                         {**agent("s3", state="blocked"), "waitingFor": "input needed"}])
+    assert status(workspace, "a").status == "review" and any("waits for an answer" in x for x in t.actions)
+    assert status(workspace, "b").status == "blocked"   # stopped half way through something
+    assert status(workspace, "c").status == "review"
+
+
+def test_a_worker_paused_on_background_work_is_left_until_its_lease_ends(workspace):
+    working(workspace, "a", "s1")
+    working(workspace, "b", "s2", lease="2026-12-19T10:00:00Z")
+    for tid in "ab":
+        filed(workspace, tid, waiting=["the full suite"])
+    tick(workspace, [agent("s1", state="done"), agent("s2", state="done")])
+    assert status(workspace, "a").status == "working" and status(workspace, "b").status == "blocked"

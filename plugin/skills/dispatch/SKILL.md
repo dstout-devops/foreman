@@ -24,5 +24,5 @@ description: Start ready foreman tasks in background worker sessions, each in it
 6. When a worker ends, land it with /foreman:land.
 
 The worker hooks hold the line inside the session: edits outside `writes` and to the task file outside its Report
-are refused; a steer arrives after the next tool call; the worker cannot stop without a Report that names its
-evidence.
+are refused; a steer arrives after the next tool call, or when the worker tries to end; the worker cannot stop
+without a Report that names its evidence, unless it is waiting for its own background work.

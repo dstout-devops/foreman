@@ -51,7 +51,7 @@ a workspace; it never uses `CLAUDE_PROJECT_DIR`, which stays at the launch direc
 | Event | Coordinator behaviour |
 |---|---|
 | SessionStart (startup, resume, clear, compact) | `additionalContext` = a one-line note on why, then `foreman brief`, capped at 9,500 characters |
-| PreCompact (manual, auto) | `decision: block` while the workspace has uncommitted paths (policy `rotation.block_precompact_when_dirty`); otherwise stdout steers the summary toward unrecorded decisions and the owner's words |
+| PreCompact (manual, auto) | on `/compact`, `decision: block` while the workspace has uncommitted paths (policy `rotation.block_precompact_when_dirty`); otherwise stdout steers the summary toward unrecorded decisions and the owner's words. An automatic compaction is never blocked (refused at the context limit, it fails the request): the summary is told which paths to commit |
 | Stop | regenerates BOARD.md; blocks once (`stop_hook_active` lets the next stop through) on lint errors or transitions since HEAD that the table refuses |
 
 A hook that raises exits 1 with the error on stderr: never a block, so a bug cannot wedge a session.
@@ -104,15 +104,20 @@ Worker hooks live in the worker's settings, not the plugin, so other sessions ne
 |---|---|---|
 | write-scope | PreToolUse (Edit, Write, MultiEdit, NotebookEdit) | refuses paths outside the worktree or the task's `writes`; always refuses the task file |
 | kill-switch | PreToolUse (every tool) | after `foreman stop`, refuses every tool: the worker reports and ends |
-| steer | PostToolUse | delivers `foreman steer` text once, as context after the next tool call |
-| report-check | Stop | files the final message's Report; blocks once if there is none or it names no command in backticks |
+| steer | PostToolUse, Stop | delivers `foreman steer` text once: as context after the next tool call, or when the worker tries to end |
+| report-check | Stop | files the final message's Report; blocks once if there is none or it names no command in backticks. A worker paused on its own background tasks is let go without one; a Report once filed is replaced only by a newer Report |
+
+The Stop hook also writes `.foreman/run/<id>/report.json`: whether this round filed a Report, the commit it was filed
+at, and what background work the worker is waiting for. The reconciler and `land check` read that record rather than
+the wording of the Report. `dispatch` removes it at the start of a round; without one, a first round's Report section
+is taken at its word.
 
 Shell commands can still write anywhere in the worktree; `land check` catches that afterwards (paths changed
 outside `writes` fail it).
 
 `foreman land check <id>`: the branch exists and has commits; every changed path is in `writes`; the change's tier
 (a higher one than planned, or `full` from an escalation path, warns); no conflict with the default branch (`git
-merge-tree`); the Report is there and names a command. `land open` pushes and opens a PR (modes `pr`,
+merge-tree`); the Report is this round's, names a command, and was filed at the branch's last commit (else it warns). `land open` pushes and opens a PR (modes `pr`,
 `pr-owner-merges`); `local-merge` repos are merged by the owner. `land done` needs the PR merged (or the branch an
 ancestor of the default branch), marks the task done, appends a line to `## Landed meanwhile` of every other
 in-flight task in the repo, and steers their live workers.
@@ -123,9 +128,10 @@ in-flight task in the repo, and steers their live workers.
 | Worker session | Task becomes |
 |---|---|
 | running (`status` busy, `state` working) | lease renewed once under half is left; `working` again if the reconciler had blocked it |
-| `state` done, Report filed | `review` (land it) |
+| `state` done, or waiting for an answer, with this round's Report filed | `review` (land it; the Report holds the questions) |
+| `state` done, no Report, its own background work still running | unchanged until the lease runs out |
 | `state` done, no Report | `blocked` (`worker: ... ended without a Report`) |
-| `state` blocked (waiting for input) | `blocked` (`worker: ... claude attach <name>`; with the `[sdk]` extra, its last words) |
+| `state` blocked (waiting for input or a permission), no Report | `blocked` (`worker: ... claude attach <name>`; with the `[sdk]` extra, its last words) |
 | failed, stopped | `blocked` |
 | gone, lease expired | `blocked`; a claim that never launched goes back to `ready` |
 

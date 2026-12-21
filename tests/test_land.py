@@ -143,3 +143,38 @@ def test_check_with_a_base_judges_only_the_tasks_commits(workspace):
     assert c.ok, [str(f) for f in c.findings]
     assert c.paths == ["src/new.py"]
     assert any("carries 1 commit(s) of its base feature/x" in str(f) for f in c.findings)
+
+
+def test_check_wants_this_rounds_report_at_the_branch_tip(workspace):
+    import json
+    from foreman import dispatch, hooks
+    repo = workspace.repo_path
+    branch_with(repo, "b", {"src/new.py": "n\n"})
+    working(workspace)
+    ws = workspace.load()
+    rd = dispatch.run_dir(ws, "a")
+    rd.mkdir(parents=True)
+
+    def messages(**record):
+        (rd / hooks.RECORD).write_text(json.dumps(record), encoding="utf-8")
+        return "\n".join(str(f) for f in land.check(ws, "a", fetch=False).findings)
+
+    assert "earlier round's" in messages(filed=False)
+    assert "did not run on what would land" in messages(filed=True, commit=git(repo, "rev-parse", "main").strip())
+    assert "Report" not in messages(filed=True, commit=git(repo, "rev-parse", "b").strip())
+    working(workspace, tid="n", report=f"{hooks.NO_REPORT}. Read its session: `claude logs s`.)")
+    assert "the worker filed none" in "\n".join(str(f) for f in land.check(ws, "n", fetch=False).findings)
+
+
+def test_nobody_is_told_to_rebase(workspace):
+    from foreman import dispatch
+    repo = workspace.repo_path
+    branch_with(repo, "b", {"src/new.py": "n\n"})
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge b", "b")
+    working(workspace, status="landing")
+    workspace.task("sib", status="working", writer="s2", branch="c", writes=["docs/**"])
+    ws = workspace.load()
+    land.done(ws, "a")
+    assert "Rebase on" not in parse(ws.root / "board" / "tasks" / "sib.md").sections["Landed meanwhile"]
+    assert "Do not rebase" in (dispatch.run_dir(ws, "sib") / "STEER.md").read_text(encoding="utf-8")
+    assert "Never push, rebase" in dispatch.PROMPT
