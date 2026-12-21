@@ -68,3 +68,20 @@ def test_changed_paths_working_tree(workspace, repo):
 def test_bad_rev_raises(repo):
     with pytest.raises(RuntimeError):
         tier.changed_paths(repo, "no-such-ref..HEAD")
+
+
+def test_changed_paths_read_in_a_linked_worktree(workspace, repo, tmp_path, monkeypatch):
+    path = workspace.repo_path
+    wt = tmp_path / "wt"
+    git(path, "worktree", "add", "-q", "-b", "worker", str(wt))
+    (wt / "src" / "net").mkdir(parents=True)
+    (wt / "src" / "net" / "wire.py").write_text("w = 1\n", encoding="utf-8")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "wire")
+    # HEAD differs per worktree: read in the main checkout, main..HEAD is empty; in the worker's, it is its commit.
+    assert tier.changed_paths(repo, "main..HEAD")[0] == []
+    assert tier.changed_paths(repo, "main..HEAD", wt)[0] == ["src/net/wire.py"]
+    assert tier.checkout_for(repo, cwd=wt / "src") == wt / "src"
+    assert tier.checkout_for(repo, cwd=tmp_path) == repo.path               # not a checkout of the repo
+    assert tier.checkout_for(repo, cwd=tmp_path, task_worktree=str(wt)) == wt
+    assert tier.is_worktree_of(repo, wt) and not tier.is_worktree_of(repo, tmp_path)

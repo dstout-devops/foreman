@@ -62,6 +62,15 @@
     "base": {
       "type": "string"
     },
+    "round": {
+      "type": "integer",
+      "minimum": 2,
+      "description": "set by `dispatch --again`: the round the task's current worker is on"
+    },
+    "previous_branches": {
+      "$ref": "common#/$defs/strings",
+      "description": "set by `dispatch --again`: earlier rounds' branches, oldest first; the newest is the current round's base"
+    },
     "plan": {
       "type": "string"
     },

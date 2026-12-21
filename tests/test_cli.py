@@ -126,3 +126,36 @@ def test_doctor_reports_trust_without_changing_it(workspace, tmp_path):
     assert checks["trust workspace"].status == "ok"
     assert checks["trust app"].status == "warn" and "not trusted" in checks["trust app"].detail
     assert cj.read_text(encoding="utf-8") == before
+
+
+def test_repeated_list_options_accumulate(workspace, capsys):
+    w = str(workspace.root)
+    code, _, _ = run(capsys, "-w", w, "task", "new", "t", "--repo", "app", "--title", "T",
+                     "--writes", "src/a/**", "--writes", "docs/**")
+    assert code == 0
+    code, _, _ = run(capsys, "-w", w, "task", "set", "t", "--set", "tier=fast", "--set", "base=main",
+                     "--set", "plan=plans/x.md")
+    assert code == 0
+    from foreman.tasks import parse
+    t = parse(workspace.root / "board" / "tasks" / "t.md")
+    assert t.writes == ["src/a/**", "docs/**"]
+    assert (t.meta["tier"], t.meta["base"], t.meta["plan"]) == ("fast", "main", "plans/x.md")
+
+
+def test_tier_reads_the_worktree_it_is_called_from(workspace, capsys, tmp_path, monkeypatch):
+    from tests.conftest import git
+    repo = workspace.repo_path
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "worker", str(wt))
+    (wt / "src" / "net").mkdir(parents=True)
+    (wt / "src" / "net" / "wire.py").write_text("w = 1\n", encoding="utf-8")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "wire")
+    monkeypatch.chdir(wt)
+    code, out, _ = run(capsys, "-w", str(workspace.root), "tier", "app", "main..HEAD")
+    assert code == 0 and out.startswith(f"(read in {wt})") and "app: seam" in out
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = run(capsys, "-w", str(workspace.root), "tier", "app", "main..HEAD", "--at", str(wt))
+    assert code == 0 and "app: seam" in out
+    code, _, err = run(capsys, "-w", str(workspace.root), "tier", "app", "main..HEAD", "--at", str(tmp_path))
+    assert code != 0 and "is not a checkout of app" in err

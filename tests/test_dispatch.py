@@ -132,3 +132,71 @@ def test_a_missing_base_refuses(workspace):
     ready(workspace, base="no-such-branch")
     msgs = "\n".join(str(f) for f in dispatch.plan(workspace.load(), "a").findings)
     assert "base 'no-such-branch' is not a commit" in msgs
+
+
+def _round_one(git_ws, status="blocked", **meta):
+    from tests.conftest import git
+    repo = git_ws.repo_path
+    git(repo, "checkout", "-q", "-b", "worktree-a")
+    (repo / "src" / "r1.py").write_text("r = 1\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "round 1")
+    git(repo, "checkout", "-q", "main")
+    git_ws.task("a", status=status, writes=["src/**"], branch="worktree-a", session="s1", writer="foreman-a",
+                worktree=(repo / ".claude" / "worktrees" / "a").as_posix(), blocked_on="worker ended", **meta)
+    ws = git_ws.load()
+    ops.commit(ws, "round 1")
+    return ws
+
+
+def test_again_starts_the_next_round_from_the_previous_branch(git_ws):
+    ws = _round_one(git_ws, base="main")
+    seen = {}
+
+    def fake(argv, cwd):
+        seen["argv"] = argv
+        t = parse(ws.ledger_path("tasks") / "a.md")
+        assert t.status == "claimed" and t.meta["worktree"].endswith("/worktrees/a-r2")
+        return "9f00aa11"
+
+    ended = [{"id": "s1", "name": "foreman-a", "kind": "background", "state": "completed"}]
+    p = dispatch.dispatch(ws, "a", launch=fake, again=True, agents=ended)
+    t = parse(ws.ledger_path("tasks") / "a.md")
+    assert t.status == "working" and t.meta["session"] == "9f00aa11"
+    assert t.meta["branch"] == "worktree-a-r2" and t.meta["round"] == 2
+    assert t.meta["previous_branches"] == ["worktree-a"] and t.meta["base"] == "main"
+    assert "blocked_on" not in t.meta
+    i = seen["argv"].index("--worktree")
+    assert seen["argv"][i + 1] == "a-r2" and "round 2" in seen["argv"][-1]
+    assert "WorktreeCreate" in p.settings["hooks"]
+
+
+def test_again_refuses_while_the_previous_worker_runs(git_ws):
+    ws = _round_one(git_ws)
+    live = [{"id": "s1", "name": "foreman-a", "kind": "background", "state": "running"}]
+    with pytest.raises(dispatch.DispatchError, match="still running"):
+        dispatch.dispatch(ws, "a", launch=lambda a, c: "x", again=True, agents=live)
+    assert parse(ws.ledger_path("tasks") / "a.md").status == "blocked"
+
+
+def test_again_needs_a_task_in_flight_with_a_branch(git_ws):
+    git_ws.task("r", status="ready", writes=["src/**"])
+    git_ws.task("d", status="done", writes=["docs/**"], branch="worktree-d")
+    git_ws.task("n", status="blocked", writes=["deps/**"], blocked_on="x")
+    ws = git_ws.load()
+    msgs = {tid: "\n".join(str(f) for f in dispatch.plan(ws, tid, again=True).findings) for tid in "rdn"}
+    assert "--again continues" in msgs["r"] and "--again continues" in msgs["d"]
+    assert "does not exist" in msgs["d"] and "no `branch`" in msgs["n"]
+
+
+def test_again_failure_restores_the_previous_round(git_ws):
+    ws = _round_one(git_ws)
+
+    def boom(argv, cwd):
+        raise RuntimeError("no claude")
+
+    with pytest.raises(RuntimeError):
+        dispatch.dispatch(ws, "a", launch=boom, again=True, agents=[])
+    t = parse(ws.ledger_path("tasks") / "a.md")
+    assert t.status == "blocked" and t.meta["branch"] == "worktree-a" and t.meta["session"] == "s1"
+    assert "round" not in t.meta and t.meta["blocked_on"] == "worker ended"

@@ -74,10 +74,32 @@ def _iso(t: datetime) -> str:
     return t.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def check(ws: Workspace, task: Task) -> list[ledger.Finding]:
+AGAIN_FROM = ("blocked", "working", "review")
+
+
+def _branch_exists(ws: Workspace, task: Task, branch: str) -> bool:
+    out = subprocess.run(["git", "-C", str(ws.repos[task.repo].path), "rev-parse", "--verify", "-q",
+                          f"refs/heads/{branch}"], capture_output=True, text=True)
+    return out.returncode == 0
+
+
+def next_round(task: Task) -> int:
+    return int(task.meta.get("round") or 1) + 1
+
+
+def check(ws: Workspace, task: Task, again: bool = False) -> list[ledger.Finding]:
     """Lint the ledger as if this task were claimed: caps, overlapping writes, resources, dependencies."""
     problems: list[ledger.Finding] = []
-    if task.status != "ready":
+    if again:
+        prev = task.meta.get("branch")
+        if task.status not in AGAIN_FROM:
+            problems.append(ledger.Finding("error", task.id, f"status is {task.status!r}; --again continues a "
+                                           f"{', '.join(AGAIN_FROM)} task whose worker has ended"))
+        if not prev:
+            problems.append(ledger.Finding("error", task.id, "no `branch` to continue from: dispatch it normally"))
+        elif task.repo in ws.repos and not _branch_exists(ws, task, prev):
+            problems.append(ledger.Finding("error", task.id, f"branch {prev!r} does not exist in {task.repo}"))
+    elif task.status != "ready":
         problems.append(ledger.Finding("error", task.id, f"status is {task.status!r}; only ready tasks dispatch"))
     if not task.writes:
         problems.append(ledger.Finding("error", task.id, "no `writes`: say which paths the worker may change"))
@@ -89,7 +111,7 @@ def check(ws: Workspace, task: Task) -> list[ledger.Finding]:
             problems.append(ledger.Finding("error", task.id, f"base {base!r} is not a commit in {task.repo}"))
     tasks, _ = ledger.lint(ws)
     by_id = {t.id: t for t in tasks}
-    for dep in task.meta.get("depends_on", []):
+    for dep in [] if again else task.meta.get("depends_on", []):
         if dep in by_id and by_id[dep].status != "done":
             problems.append(ledger.Finding("error", task.id, f"dependency {dep!r} is {by_id[dep].status!r}"))
     hypo = []
@@ -103,7 +125,7 @@ def check(ws: Workspace, task: Task) -> list[ledger.Finding]:
     return problems
 
 
-def plan(ws: Workspace, task_id: str, now: datetime | None = None) -> Plan:
+def plan(ws: Workspace, task_id: str, now: datetime | None = None, again: bool = False) -> Plan:
     path = ws.ledger_path("tasks") / f"{task_id}.md"
     if not path.is_file():
         raise DispatchError(f"no task {task_id!r} at {path}")
@@ -116,7 +138,11 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None) -> Plan:
     settings = perms.worker_settings(ws, task.repo, profile, task.id)
     settings["env"]["FOREMAN_RUN_DIR"] = str(run_dir(ws, task.id))
     base = task.meta.get("base")
-    settings["hooks"] = hooks.worker_hooks(sys.executable, ws.root, task.id, prof.get("hooks", []), base)
+    # --again: the next round's worktree and branch are cut from the previous round's branch, so its work carries
+    # over; the task's own `base` stays what scope and tier are judged from at landing.
+    prev = task.meta.get("branch") if again else None
+    wt_name = f"{task.id}-r{next_round(task)}" if again else task.id
+    settings["hooks"] = hooks.worker_hooks(sys.executable, ws.root, task.id, prof.get("hooks", []), prev or base)
     # Branch from the remote default branch whatever the owner's own setting is (Claude Code's default, "fresh");
     # repos with no remote fall back to the main checkout's HEAD. A task's `base` overrides it through the
     # WorktreeCreate hook above, since baseRef takes no branch name.
@@ -134,11 +160,15 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None) -> Plan:
         tier_hint = f"run `foreman tier {task.repo}` in the workspace if unsure; default {repo.tiers.get('unknown', 'fast')}"
     prompt = PROMPT.format(task_file=path.as_posix(), task_id=task.id, repo=task.repo,
                            writes=", ".join(task.writes) or "(none)", tier_hint=tier_hint)
-    if base:
+    if prev:
+        prompt += (f"\n\nThis is round {next_round(task)} of the task. Your branch starts from `{prev}`, the previous "
+                   "round's branch, so its commits are already here: read the task's Report (what that round built "
+                   "and decided) and its Brief (what is left to fix), and commit on top. Do not merge or rebase.")
+    elif base:
         prompt += (f"\n\nYour branch starts from `{base}`, not the default branch: work from there and do not merge "
                    "or rebase onto the default branch; landing brings it up to date.")
 
-    argv = [cfg.get("claude", "claude"), "--bg", "--name", name, "--worktree", task.id,
+    argv = [cfg.get("claude", "claude"), "--bg", "--name", name, "--worktree", wt_name,
             "--settings", str(settings_path)]
     if cfg.get("add_workspace_dir", True):
         argv += ["--add-dir", str(ws.root)]
@@ -157,9 +187,9 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None) -> Plan:
     argv.append(prompt)
 
     p = Plan(task=task, profile=profile, settings=settings, settings_path=settings_path, session_name=name,
-             worktree_name=task.id, branch=f"worktree-{task.id}",
-             worktree=repo.path / ".claude" / "worktrees" / task.id, lease_until=lease, argv=argv, prompt=prompt)
-    p.findings = check(ws, task)
+             worktree_name=wt_name, branch=f"worktree-{wt_name}",
+             worktree=repo.path / ".claude" / "worktrees" / wt_name, lease_until=lease, argv=argv, prompt=prompt)
+    p.findings = check(ws, task, again)
     return p
 
 
@@ -173,12 +203,32 @@ def _launch(argv: list[str], cwd: Path) -> str:
     return m.group(1)
 
 
+def _previous_worker_live(task: Task, agents: list[dict] | None) -> str | None:
+    """The name of the task's previous worker if Claude still lists it as running; None if it has ended."""
+    from . import reconcile
+    if agents is None:
+        try:
+            agents = reconcile.list_agents()
+        except Exception as e:  # noqa: BLE001 - any failure means we cannot tell
+            raise DispatchError(f"cannot tell whether the previous worker has ended ({e}); stop it first") from e
+    agent = reconcile._agent_for(task, agents)
+    if agent is not None and reconcile._state(agent) not in reconcile.DONE:
+        return str(agent.get("name") or agent.get("id"))
+    return None
+
+
 def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
-             now: datetime | None = None) -> Plan:
-    p = plan(ws, task_id, now)
+             now: datetime | None = None, again: bool = False, agents: list[dict] | None = None) -> Plan:
+    p = plan(ws, task_id, now, again)
     errors = [f for f in p.findings if f.level == "error"]
     if errors:
         raise DispatchError("cannot dispatch:\n" + "\n".join(f"  {f}" for f in errors))
+    prev = p.task.meta.get("branch") if again else None
+    if again:
+        live = _previous_worker_live(p.task, agents)
+        if live:
+            raise DispatchError(f"the previous worker {live} is still running: steer it, or "
+                                f"`foreman stop {task_id}` and wait for it to end")
     if p.worktree.exists():
         raise DispatchError(f"{p.worktree} already exists: a worktree with this task's name is in use")
     repo_path = ws.repos[p.task.repo].path
@@ -196,6 +246,12 @@ def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
 
     stamp = _iso(now or datetime.now(timezone.utc))
     task = p.task
+    restore = {k: task.meta.get(k) for k in ("status", "writer", "lease_until", "branch", "worktree", "session",
+                                              "blocked_on", "round", "previous_branches")}
+    if again:
+        task.meta.update(round=next_round(task), previous_branches=[*task.meta.get("previous_branches", []), prev])
+        task.meta.pop("blocked_on", None)
+        task.meta.pop("session", None)
     task.meta.update(status="claimed", writer=p.session_name, lease_until=p.lease_until, branch=p.branch,
                      worktree=p.worktree.as_posix(), updated=stamp)
     write(task)
@@ -205,12 +261,20 @@ def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
         session = launch(p.argv, ws.repos[task.repo].path)
     except Exception:
         task = parse(task.path)
-        for k in ("writer", "lease_until", "branch", "worktree"):
-            task.meta.pop(k, None)
-        task.meta.update(status="ready", updated=stamp)
+        if again:
+            for k, v in restore.items():
+                if v is None:
+                    task.meta.pop(k, None)
+                else:
+                    task.meta[k] = v
+            task.meta["updated"] = stamp
+        else:
+            for k in ("writer", "lease_until", "branch", "worktree"):
+                task.meta.pop(k, None)
+            task.meta.update(status="ready", updated=stamp)
         write(task)
         if commit and ops.is_git(ws):
-            ops.commit(ws, f"dispatch: {task_id} failed to start; back to ready")
+            ops.commit(ws, f"dispatch: {task_id} failed to start; back to {task.meta['status']}")
         raise
     task = parse(task.path)
     task.meta.update(status="working", session=session, updated=stamp)
