@@ -80,7 +80,7 @@ Whether this machine hosts runners is said here too (see Runners):
 | `runners.host` | bool | false | this machine runs pools; absent or false, it hosts nothing |
 | `runners.max_running` | int ≥1 | 2 | runner containers at once, across all repos |
 | `runners.repos` | array of repo names | every repo with pools | host only these; a name the workspace does not have is an error, one with no pools a warning |
-| `runners.runtime` | `auto` \| `wslc` \| `docker` | `auto` | what runs the containers. `auto`: `wslc` when it is on PATH and no hosted environment gives jobs Docker, else `docker` when its daemon runs Linux containers. A named runtime is never swapped for the other |
+| `runners.runtime` | `auto` \| `wslc` \| `docker` | `auto` | what runs the containers. `auto`: `wslc` when it is on PATH and no hosted environment uses `docker = "socket"`, else `docker` when its daemon runs Linux containers. A named runtime is never swapped for the other |
 | `runners.wslc`, `runners.docker` | strings | `wslc`, `docker` | the executables |
 
 ### .foreman/repo.toml (optional, in the product repo)
@@ -122,11 +122,11 @@ built as of 0.1.11.
 | `image` | string | required | the container image a runner of this environment runs in |
 | `build` | string | | a directory in the workspace holding a `Dockerfile` the image is built from (checked to exist) |
 | `labels` | array of strings, each `^[A-Za-z0-9][A-Za-z0-9._-]*$` | `["foreman-<name>"]` | labels a job's `runs-on` must carry. `self-hosted` and `foreman` are always added, so neither may be listed; nor may a hosted runner's name, nor a label of another environment (compared without case) |
-| `docker` | `none` \| `dind` \| `socket` | `none` | whether a job can use Docker: not at all, a private daemon, or the host's own |
+| `docker` | `none` \| `dind` \| `socket` | `none` | whether a job can use Docker: not at all, a private daemon, or the host's own. `dind` starts the container with every capability (`--privileged` on Docker, `--cap-add ALL` on `wslc`); the image must start the daemon itself, so such an environment sets `command`. `socket` is Docker only |
 | `allow_host_docker` | bool | false | must be true for `docker = "socket"` |
 | `cpus` | number > 0 | no limit | CPU limit per runner |
 | `memory` | string, `^[0-9]+[mg]$` | no limit | memory limit per runner, e.g. `"8g"` |
-| `caches` | array of absolute container paths | `[]` | each gets a volume per repo and environment that outlives runners. The image should already hold each path, owned by the user jobs run as: a new volume takes its ownership from the image |
+| `caches` | array of absolute container paths | `[]` | each gets a volume per repo and environment that outlives runners, shared by every runner of that pool at once: do not cache what two processes cannot share (a Docker daemon's data directory) in a pool with `count` above 1. The image should already hold each path, owned by the user jobs run as: a new volume takes its ownership from the image |
 | `command` | array of strings | `["/bin/sh", "-c", "exec ./run.sh --jitconfig \"$RUNNER_JITCONFIG\""]` | what the container runs. The runner's one-job configuration is in the environment variable `RUNNER_JITCONFIG`; the default suits an image whose working directory is the Actions runner's folder |
 | `[runner_envs.<name>.env]` | string → string | | environment variables for the runner's container; not for secrets |
 
@@ -179,7 +179,7 @@ Two commands work on any machine, hosting or not, because they are about the rep
 | Command | Does |
 |---|---|
 | `foreman runners route <repo> local\|hosted [--env E]` | `local` sets the pool's Actions variable to the environment's labels as a JSON list; `hosted` deletes it, so jobs fall back to the pool's `hosted` runner. It is a repository setting: without `--yes` it only says what it would change. Runs already queued keep the runner they were queued for. `runners status` shows where each pool is routed, and says when a variable sends jobs here while no runner is up |
-| `foreman runners workflows <repo> [--env E]` | in a worktree of its own, from the remote default branch, on branch `foreman/runners`: rewrites each `runs-on` whose whole value is one plain label equal to a pool's `hosted` into `${{ fromJSON(vars.<VARIABLE> \|\| '"<hosted>"') }}`, keeping indentation, comments and line endings; lists every `runs-on` it left alone and why; commits and prints the diff. Nothing leaves the machine. With `--open` it pushes the branch and opens a pull request by the repo's landing mode (`local-merge`: the branch only); it never merges and never touches the variable. It refuses beside an in-flight task whose `writes` may overlap `.github/workflows/**`, and when the branch already exists (then `--open` publishes that branch). Nothing to rewrite leaves no branch |
+| `foreman runners workflows <repo> [--env E] [--file NAME ...]` | in a worktree of its own, from the remote default branch, on branch `foreman/runners`: rewrites each `runs-on` whose whole value is one plain label equal to a pool's `hosted` into `${{ fromJSON(vars.<VARIABLE> \|\| '"<hosted>"') }}`, keeping indentation, comments and line endings; lists every `runs-on` it left alone and why; commits and prints the diff. `--file` limits it to the named workflow files. Nothing leaves the machine. With `--open` it pushes the branch and opens a pull request by the repo's landing mode (`local-merge`: the branch only); it never merges and never touches the variable. It refuses beside an in-flight task whose `writes` may overlap `.github/workflows/**`, and when the branch already exists (then `--open` publishes that branch). Nothing to rewrite leaves no branch |
 
 The rewritten workflow behaves exactly as before until the variable is set, so its pull request can merge before
 any runner exists; after that, moving a repo's jobs between this machine and hosted runners is `runners route`,

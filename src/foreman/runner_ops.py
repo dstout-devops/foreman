@@ -124,8 +124,8 @@ class Runtime:
             cmd += ["--cpus", str(cpus)]
         if memory:
             cmd += ["--memory", memory]
-        if docker == "dind":
-            cmd += ["--privileged"]
+        if docker == "dind":   # a daemon of the runner's own: the image starts it; this lets it
+            cmd += ["--privileged"] if self.name == "docker" else ["--cap-add", "ALL"]
         elif docker == "socket":
             cmd += ["-v", f"{HOST_DOCKER_SOCKET}:{HOST_DOCKER_SOCKET}"]
         code, out = self.ex([*cmd, image, *command], env=secret)
@@ -747,7 +747,8 @@ def _open_workflow_pr(ws, ex, repo, slug: str, summary: str) -> list[str]:
     return [f"{repo.name}: opened {_last(out)} (never merged by foreman)"]
 
 
-def workflows(ws, repo_name: str, env: str | None = None, open_pr: bool = False, ex=execute) -> list[str]:
+def workflows(ws, repo_name: str, env: str | None = None, open_pr: bool = False, ex=execute,
+              only: list[str] | None = None) -> list[str]:
     """Prepare the workflow change on branch `foreman/runners` in a worktree of its own; with `open_pr`, push it
     and open a pull request. The main checkout, every worker's worktree and the routing variable are untouched."""
     from . import globs, ledger
@@ -794,6 +795,11 @@ def workflows(ws, repo_name: str, env: str | None = None, open_pr: bool = False,
     try:
         folder = tree / runners.WORKFLOW_DIR
         files = sorted(p for p in folder.glob("*") if p.suffix in (".yml", ".yaml")) if folder.is_dir() else []
+        missing = sorted(set(only or []) - {p.name for p in files})
+        if missing:
+            abandon()
+            raise RunnerError(f"{repo_name}: no such workflow file on {base}: {', '.join(missing)}")
+        files = [p for p in files if not only or p.name in only]
         all_envs = runners.envs(ws)
         any_change = False
         for path in files:

@@ -224,11 +224,11 @@ def test_runtime_prefers_wslc_and_falls_back(hosted):
 
 
 def test_an_environment_with_job_docker_sends_the_machine_to_docker(hosted):
-    _ws_toml(hosted, 'docker = "dind"\n')
+    _ws_toml(hosted, 'docker = "socket"\nallow_host_docker = true\n')
     ws = hosted.load()
     run, which, _ = _fake({"wslc version": (0, "wslc 3"), "docker version": (0, "linux")})
     runtime, why = runners.resolve_runtime(ws, run, which)
-    assert runtime == "docker" and "cannot give a job Docker" in why
+    assert runtime == "docker" and "no host Docker socket" in why
     _local(hosted, '[runners]\nhost = true\nruntime = "wslc"\n')
     assert runners.resolve_runtime(hosted.load(), run, which)[0] is None   # a named runtime is never swapped
 
