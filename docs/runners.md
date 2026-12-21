@@ -3,7 +3,7 @@
 **Status: partly built.** 0.1.8: the configuration keys, `foreman runners check`, and the `lint` and `doctor`
 checks marked *(0.1.8)*. 0.1.10: `runners build`, `status`, `up`, `down` and `prune` over `wslc` or Docker, and
 `doctor`'s image check. 0.1.11: `runners watch` and the pass in `reconcile watch`, `route`, `workflows`. Every
-command in section 3 now exists.
+command in section 3 now exists. 0.1.12: `dind` on `wslc`, and `workflows --file`.
 [config.md](config.md) is the reference for what is built; where it and this document differ, it is right. The owner answered the open
 questions on 2026-12-20; section 8 records the answers and what is still to verify.
 
@@ -468,7 +468,8 @@ Not decisions: facts this document could not settle, each of which can change a 
 - **`wslc`**: tried at version 3.0.5 (2026-12-20) with a throwaway container: labels and filtering by them,
   CPU and memory limits, named volumes, environment taken from the calling process by name, removal on exit, and
   JSON listings shaped like Docker's all work, so one command set serves both runtimes. `--privileged` is refused,
-  which is why a machine hosting a `dind` environment goes to Docker.
+  but `--cap-add ALL` is not, and an image that starts its own daemon runs with it: since 0.1.12 a `dind`
+  environment stays on `wslc`. Only `socket` sends a machine to Docker.
 - **The just-in-time endpoint**: `POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig` (`name`,
   `runner_group_id`, `labels`; admin on the repo, `repo` scope). Tried for real on 2026-12-20 with 0.1.10, `wslc`
   and the forge's own runner image (runner 2.339.1): `runners up` registered one runner on a private repository,

@@ -305,7 +305,7 @@ def cmd_runners(args) -> int:
             print(line)
         return 0
     if args.runners_cmd == "workflows":
-        for line in runner_ops.workflows(ws, args.repo, env=args.env, open_pr=args.open):
+        for line in runner_ops.workflows(ws, args.repo, env=args.env, open_pr=args.open, only=args.file or None):
             print(line)
         return 0
     if not runners.host(ws).enabled:
@@ -598,6 +598,8 @@ def build_parser() -> argparse.ArgumentParser:
     t = nsub.add_parser("workflows", help="prepare the runs-on change on a branch; --open pushes it and opens a PR")
     t.add_argument("repo")
     t.add_argument("--env", help="which pool, when two share a hosted label")
+    t.add_argument("--file", action="append", metavar="NAME",
+                   help="rewrite only this workflow file (its name in .github/workflows; repeatable)")
     t.add_argument("--open", action="store_true", help="push the branch and open a pull request (never merges)")
     t.set_defaults(func=cmd_runners)
     t = nsub.add_parser("prune", help="remove offline registrations and containers that lost theirs")

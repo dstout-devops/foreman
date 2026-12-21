@@ -314,7 +314,11 @@ def test_dind_and_socket_reach_the_run_command(host):
     runner_ops.up(host.load(), world.runtime("docker"), world.ex)
     run = next(c for c, _ in world.calls if c[1] == "run")
     assert "--privileged" in run and run[-2:] == ["local/runner-build:1", "/start.sh"]
-    assert runners.resolve_runtime(host.load(), lambda *c: world.ex(list(c)), lambda e: e)[0] == "docker"
+    assert runners.resolve_runtime(host.load(), lambda *c: world.ex(list(c)), lambda e: e)[0] == "wslc"
+    world = World()
+    runner_ops.up(host.load(), world.runtime("wslc"), world.ex)       # wslc has no --privileged: all capabilities
+    run = next(c for c, _ in world.calls if c[1] == "run")
+    assert ["--cap-add", "ALL"] == run[run.index("--cap-add"):][:2] and "--privileged" not in run
 
 
 def test_command_is_a_known_key():
@@ -486,6 +490,19 @@ def test_workflows_open_pushes_and_opens_a_pull_request_only_when_asked(flow):
     assert not any("merge" in c for c in flow.outward) and not any(c[1] == "variable" for c in flow.outward)
 
 
+def test_workflows_file_limits_the_rewrite(flow):
+    from tests.conftest import git
+    (flow.repo_path / ".github" / "workflows" / "other.yml").write_text(
+        "jobs:\n  a:\n    runs-on: ubuntu-latest\n", encoding="utf-8")
+    git(flow.repo_path, "add", "-A")
+    git(flow.repo_path, "commit", "-q", "-m", "other")
+    with pytest.raises(runner_ops.RunnerError, match="no such workflow file"):
+        runner_ops.workflows(flow.load(), "app", ex=flow.ex, only=["nope.yml"])
+    assert "foreman/runners" not in flow.git("branch", "--list")
+    runner_ops.workflows(flow.load(), "app", ex=flow.ex, only=["other.yml"])
+    assert flow.git("diff", "--name-only", "main", "foreman/runners").split() == [".github/workflows/other.yml"]
+
+
 def test_workflows_with_nothing_to_rewrite_leaves_no_branch(flow):
     flow.write_repo(extra=pools(1).replace('count = 1', 'count = 1, hosted = "ubuntu-22.04"'))
     lines = runner_ops.workflows(flow.load(), "app", ex=flow.ex)
@@ -507,7 +524,7 @@ def test_workflows_refuses_beside_an_in_flight_task_that_may_write_workflows(flo
 
 def test_route_and_workflows_from_the_command_line(flow, capsys, monkeypatch):
     monkeypatch.setattr(runner_ops.route, "__defaults__", (None, False, flow.ex))
-    monkeypatch.setattr(runner_ops.workflows, "__defaults__", (None, False, flow.ex))
+    monkeypatch.setattr(runner_ops.workflows, "__defaults__", (None, False, flow.ex, None))
     w = ["-w", str(flow.root)]
     assert cli.main([*w, "runners", "route", "app", "local"]) == 0
     assert "add --yes" in capsys.readouterr().out

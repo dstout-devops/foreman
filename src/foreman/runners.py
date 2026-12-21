@@ -12,7 +12,7 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ALWAYS_LABELS = ("self-hosted", "foreman")  # every runner carries these beside its environment's labels
 HOSTED_LABEL = re.compile(r"^(ubuntu|windows|macos)-", re.I)  # names GitHub gives its own runners
 WORKFLOW_DIR = ".github/workflows"
-RUNTIMES_WITHOUT_JOB_DOCKER = ("wslc",)  # no privileged containers there, so no `dind`; `socket` is Docker's own
+RUNTIMES_WITHOUT_HOST_SOCKET = ("wslc",)  # `socket` mounts Docker's own daemon; `dind` works on either runtime
 
 
 @dataclass(frozen=True)
@@ -367,15 +367,15 @@ def resolve_runtime(ws, run, which) -> tuple[str | None, str]:
     h = host(ws)
     all_envs = envs(ws)
     need_docker = sorted({p.env for n in hosted_repos(ws) for p in pools(ws.repos[n])
-                          if p.env in all_envs and all_envs[p.env].docker != "none"})
+                          if p.env in all_envs and all_envs[p.env].docker == "socket"})
 
     def usable(runtime: str) -> tuple[bool, str]:
         exe = h.executable(runtime)
         if which(exe) is None:
             return False, f"{exe} is not on PATH"
-        if runtime in RUNTIMES_WITHOUT_JOB_DOCKER:
+        if runtime in RUNTIMES_WITHOUT_HOST_SOCKET:
             if need_docker:
-                return False, f"{runtime} cannot give a job Docker (environment {', '.join(need_docker)})"
+                return False, f"{runtime} has no host Docker socket to give (environment {', '.join(need_docker)})"
             code, out = run(exe, "version")
             return code == 0, "answers" if code == 0 else f"`{exe} version` failed: {out.splitlines()[-1] if out else '?'}"
         code, out = run(exe, "version", "--format", "{{.Server.Os}}")
