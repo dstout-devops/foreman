@@ -121,7 +121,17 @@ outside `writes` fail it).
 
 `foreman land check <id>`: the branch exists and has commits; every changed path is in `writes`; the change's tier
 (a higher one than planned, or `full` from an escalation path, warns); no conflict with the default branch (`git
-merge-tree`); the Report is this round's, names a command, and was filed at the branch's last commit (else it warns); nothing in the worktree is left uncommitted. `land open` pushes and opens a PR (modes `pr`,
+merge-tree`); the Report is this round's, names a command, and was filed at the branch's last commit (else it warns); nothing in the worktree is left uncommitted. It writes the reviewer's packet (`.foreman/run/<id>/review.md` and
+`review.diff`), so the reviewer needs no shell and cannot write or push.
+
+`foreman land verify <id>` runs the tier's command in the worker's worktree (the planned tier's, if that is higher) and
+records the commit, command, exit code and duration on the task, with the output in `.foreman/run/<id>/verify.log`.
+It records nothing if the branch moves or the check leaves files behind. A Report says what a worker ran; this shows
+it. `land open` refuses without a green one for the branch's last commit and the tier's current command;
+`--unverified "<why>"` opens the PR all the same and writes the reason in it. On Windows, `verify` and `foreman full`
+run commands in Git Bash, as workers do; without it, in `cmd.exe`.
+
+`land open` pushes and opens a PR (modes `pr`,
 `pr-owner-merges`); `local-merge` repos are merged by the owner. `land done` needs the PR merged (or the branch an
 ancestor of the default branch), marks the task done, appends a line to `## Landed meanwhile` of every other
 in-flight task in the repo, and steers their live workers.
@@ -162,7 +172,7 @@ with `git bisect run` in that checkout and raises a draft `full-red-<repo>-<sha>
    `task set` (checked transitions), `plan`, `decision`, `commit`, `rotate`, `garden`. **Done in 0.1.1.**
 3. Workers: `dispatch` (checks, settings, claim, lease, background launch), worker hooks (write-scope, steer,
    kill-switch, report-check), `steer`, `stop`, `land check|open|done`, `/foreman:dispatch`, `/foreman:land`,
-   `/foreman:onboard`, the reviewer and evidence-checker agents, trust checks in `doctor`. **Done in 0.1.2.**
+   `/foreman:onboard`, the reviewer and evidence-checker agents (the latter until 0.2.1), trust checks in `doctor`. **Done in 0.1.2.**
 4. Reconciler and full runner: `reconcile tick|watch`, `full <repo>` (record, bisect, red task), `runs/` in the
    ledger. **Done in 0.1.3.**
 5. Onboard the first workspace. Repos by remote, `sync`, `.foreman/local.toml`: **0.1.5.**

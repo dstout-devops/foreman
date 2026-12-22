@@ -57,12 +57,16 @@ def classify_path(repo: Repo, path: str) -> PathTier:
     return PathTier(path, repo.tiers.get("unknown", "fast"), "unknown")
 
 
+def command_for(repo: Repo, tier: str, base: str = "", head: str = "HEAD") -> str | None:
+    template = repo.tiers.get("commands", {}).get(tier)
+    return template.format(base=base or repo.default_branch, head=head) if template else None
+
+
 def classify(repo: Repo, paths: list[str], base: str = "", head: str = "HEAD") -> TierResult:
     results = [classify_path(repo, p) for p in sorted(set(paths))]
     tier = max((r.tier for r in results), key=RANK.__getitem__, default="lint")
     warnings = [f"{r.path}: no tier rule matches; using {r.tier!r}" for r in results if r.reason == "unknown"]
-    template = repo.tiers.get("commands", {}).get(tier)
-    command = template.format(base=base or repo.default_branch, head=head) if template else None
+    command = command_for(repo, tier, base, head)
     if not command and paths:
         warnings.append(f"no command configured for tier {tier!r}")
     src = repo.source_of("tiers")

@@ -242,6 +242,7 @@ a worker would be started with.
 | `writer`, `session`, `started`, `lease_until`, `branch`, `worktree` | set by `foreman dispatch`; `started` is what the profile's `max_hours` counts from |
 | `model`, `effort`, `claude_version` | set by `foreman dispatch`: what the current round was started with. With the version, an alias names one model |
 | `reviews` | set by `foreman land review`, one line per verdict: the round, the verdict, and the model, effort and Claude Code version it judged |
+| `verified_commit`, `verified_command`, `verified_exit`, `verified_seconds`, `verified_at` | set by `foreman land verify`: the tier's command as foreman itself ran it, and on which commit. `land open` needs exit 0 at the branch's last commit |
 | `pr` | set by `foreman land open` |
 | `plan` | path of the plan it belongs to |
 | `blocked_on` | who or what it waits for |

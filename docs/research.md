@@ -136,6 +136,9 @@ session was run.
 - A plugin agent's `model` and `effort` are honoured. Without `effort`, the reviewer ran at `medium`.
 - `onFailure: "block"` in a `--settings` file refuses the call when the hook exits 1 or its program does not exist.
 - A deny of `git push*` also refuses `cd . && git push`.
+- A plugin agent with only Read, Grep and Glob (2026-12-22, print mode): in `auto` mode it reads files outside the
+  session's folder; in `default` mode Glob and Grep there are refused without the owner's word. The reviewer's packet is
+  in the workspace, the worker's worktree is not.
 
 ## 4. What was evaluated and not adopted
 - **Graphify** (code knowledge graph): watch. No Unity asset indexing, its graphs never refresh in linked worktrees
