@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "foreman"
-version = "0.1.17"
+version = "0.2.0"
 description = "Coordinate Claude Code worker sessions across repos from a workspace of config and an on-disk task ledger"
 requires-python = ">=3.11"
 dependencies = []

@@ -24,6 +24,8 @@ from .tasks import Task, parse, write
 
 DEFAULT_LEASE_H = 8
 DEFAULT_MAX_H = 8
+# What a claim writes to the task, and what is taken back when the worker never starts.
+CLAIM_KEYS = ("writer", "lease_until", "branch", "worktree", "started", "model", "effort", "claude_version")
 BACKGROUNDED = re.compile(r"backgrounded\s*\S\s*([0-9a-f]{6,})", re.I)
 
 PROMPT = """\
@@ -60,12 +62,14 @@ class Plan:
     lease_until: str
     argv: list[str]
     prompt: str
+    model: str = ""
+    effort: str = ""
     findings: list[ledger.Finding] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {"task": self.task.id, "profile": self.profile, "settings_path": str(self.settings_path),
                 "session_name": self.session_name, "branch": self.branch, "worktree": str(self.worktree),
-                "lease_until": self.lease_until, "argv": self.argv, "settings": self.settings}
+                "lease_until": self.lease_until, "model": self.model, "effort": self.effort, "argv": self.argv, "settings": self.settings}
 
 
 def run_dir(ws: Workspace, task_id: str) -> Path:
@@ -177,6 +181,12 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None, again: bool =
         argv += ["--add-dir", str(ws.root)]
     if cfg.get("plugin_dir"):
         argv += ["--plugin-dir", cfg["plugin_dir"]]
+    # As a flag: ANTHROPIC_MODEL would win over the settings' `model`. Nothing wins over CLAUDE_CODE_EFFORT_LEVEL, so
+    # `foreman doctor` warns about that one.
+    if prof.get("model"):
+        argv += ["--model", prof["model"]]
+    if prof.get("fallback_model"):
+        argv += ["--fallback-model", prof["fallback_model"]]
     if prof.get("effort"):
         argv += ["--effort", prof["effort"]]
     if prof.get("permission_mode"):
@@ -191,9 +201,21 @@ def plan(ws: Workspace, task_id: str, now: datetime | None = None, again: bool =
 
     p = Plan(task=task, profile=profile, settings=settings, settings_path=settings_path, session_name=name,
              worktree_name=wt_name, branch=f"worktree-{wt_name}",
-             worktree=repo.path / ".claude" / "worktrees" / wt_name, lease_until=lease, argv=argv, prompt=prompt)
+             worktree=repo.path / ".claude" / "worktrees" / wt_name, lease_until=lease, argv=argv, prompt=prompt,
+             model=prof.get("model", ""), effort=prof.get("effort", ""))
     p.findings = check(ws, task, again)
     return p
+
+
+def claude_version(exe: str) -> str:
+    """Claude Code's version, or "" if it does not say. With it, an alias such as `opus` names one model."""
+    try:
+        out = subprocess.run([shutil.which(exe) or exe, "--version"], capture_output=True, text=True,
+                             encoding="utf-8", timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.match(r"\s*(\d+\.\d+\.\d+)", out.stdout or "")
+    return m.group(1) if m and out.returncode == 0 else ""
 
 
 def _launch(argv: list[str], cwd: Path) -> str:
@@ -249,14 +271,18 @@ def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
 
     stamp = _iso(now or datetime.now(timezone.utc))
     task = p.task
-    restore = {k: task.meta.get(k) for k in ("status", "writer", "lease_until", "branch", "worktree", "session",
-                                              "started", "blocked_on", "round", "previous_branches")}
+    restore = {k: task.meta.get(k) for k in ("status", *CLAIM_KEYS, "session", "blocked_on", "round",
+                                              "previous_branches")}
     if again:
         task.meta.update(round=next_round(task), previous_branches=[*task.meta.get("previous_branches", []), prev])
         task.meta.pop("blocked_on", None)
         task.meta.pop("session", None)
     task.meta.update(status="claimed", writer=p.session_name, lease_until=p.lease_until, branch=p.branch,
                      worktree=p.worktree.as_posix(), started=stamp, updated=stamp)
+    for k, v in (("model", p.model), ("effort", p.effort), ("claude_version", claude_version(p.argv[0]))):
+        task.meta.pop(k, None)  # an earlier round's
+        if v:
+            task.meta[k] = v
     write(task)
     if commit and ops.is_git(ws):
         ops.commit(ws, f"dispatch: claim {task_id}")
@@ -272,7 +298,7 @@ def dispatch(ws: Workspace, task_id: str, launch=_launch, commit: bool = True,
                     task.meta[k] = v
             task.meta["updated"] = stamp
         else:
-            for k in ("writer", "lease_until", "branch", "worktree", "started"):
+            for k in CLAIM_KEYS:
                 task.meta.pop(k, None)
             task.meta.update(status="ready", updated=stamp)
         write(task)

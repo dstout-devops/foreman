@@ -9,7 +9,7 @@
     {
       "name": "foreman",
       "description": "Coordinate Claude Code worker sessions across repos from a workspace of config and an on-disk task ledger",
-      "version": "0.1.17",
+      "version": "0.2.0",
       "source": "./plugin",
       "category": "development"
     }

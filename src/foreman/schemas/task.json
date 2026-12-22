@@ -41,6 +41,19 @@
     "started": {
       "type": "string"
     },
+    "model": {
+      "type": "string"
+    },
+    "effort": {
+      "type": "string"
+    },
+    "claude_version": {
+      "type": "string"
+    },
+    "reviews": {
+      "$ref": "common#/$defs/strings",
+      "description": "set by `land review`: one line per verdict, with the round, model and effort it judged"
+    },
     "lease_until": {
       "type": "string"
     },

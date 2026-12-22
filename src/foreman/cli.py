@@ -179,9 +179,14 @@ def cmd_explain(args) -> int:
     print("\nenv:")
     for k, v in settings["env"].items():
         print(f"  {k}={v}")
-    if "model" in settings:
-        print(f"\nmodel: {settings['model']}")
+    prof = ws.resolved_profile(profile or ws.repos[repo_name].data.get("profile") or ws.default_profile)
+    print("\n" + _model_line(prof.get("model"), prof.get("effort")))
     return 0
+
+
+def _model_line(model: str | None, effort: str | None) -> str:
+    default = "(Claude Code's default)"
+    return f"model: {model or default}, effort: {effort or default}"
 
 
 def cmd_task_new(args) -> int:
@@ -386,6 +391,7 @@ def cmd_dispatch(args) -> int:
             print(f"{p.task.id}: profile {p.profile}, session {p.session_name}, branch {p.branch}")
             print(f"  worktree {p.worktree}")
             print(f"  lease until {p.lease_until}")
+            print("  " + _model_line(p.model, p.effort))
             print("  argv: " + " ".join(a if " " not in a else repr(a[:60] + "...") for a in p.argv))
             for f in p.findings:
                 print(f"  {f}")
@@ -431,6 +437,9 @@ def cmd_land(args) -> int:
             land.mark_review(ws, args.id)
             print(f"{args.id}: -> review")
         return 0 if c.ok else 1
+    if args.land_command == "review":
+        print(f"{args.id}: {land.record_review(ws, args.id, args.verdict)}")
+        return 0
     if args.land_command == "open":
         print(land.open_pr(ws, args.id))
         return 0
@@ -660,6 +669,10 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("id")
     t.add_argument("--no-fetch", action="store_true", dest="no_fetch")
     t.add_argument("--mark-review", action="store_true", dest="mark_review", help="move working -> review if ok")
+    t.set_defaults(func=cmd_land)
+    t = lsub.add_parser("review", help="record the reviewer's verdict on the task, with the model that did the work")
+    t.add_argument("id")
+    t.add_argument("verdict", choices=land.VERDICTS)
     t.set_defaults(func=cmd_land)
     t = lsub.add_parser("open", help="push the branch and open a PR (never merges)")
     t.add_argument("id")

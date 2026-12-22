@@ -2,6 +2,9 @@
   "$id": "repo",
   "type": "object",
   "additionalProperties": false,
+  "removed": {
+    "worktree": "delete it (0.2.0). Nothing read it; a task's `base` says what its worktree branches from"
+  },
   "properties": {
     "description": {"type": "string"},
     "path": {"type": "string", "minLength": 1},
@@ -21,14 +24,6 @@
           "resource": {"type": "string", "minLength": 1},
           "globs": {"$ref": "common#/$defs/globs"}
         }
-      }
-    },
-    "worktree": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "base_ref": {"type": "string"},
-        "setup": {"type": "string"}
       }
     },
     "tiers": {"$ref": "common#/$defs/tiers"},

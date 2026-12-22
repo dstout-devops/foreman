@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import re
@@ -84,7 +85,22 @@ def trust_check(label: str, folder: Path, trusted: set[str] | None, why: str) ->
     return Check("warn", label, f"{folder} is not trusted: {why}. Open `claude` there once and accept the prompt")
 
 
-def run(ws: Workspace | None, claude_json: Path | None = None) -> list[Check]:
+def model_checks(ws: Workspace, env) -> list[Check]:
+    """Is it the profiles that decide what workers run on?"""
+    out = []
+    for name in sorted(ws.profiles):
+        prof = ws.resolved_profile(name)
+        unset = [k for k in ("model", "effort") if not prof.get(k)]
+        if prof.get("role", "worker") == "worker" and unset:
+            out.append(Check("warn", f"profile {name}", f"sets no {' or '.join(unset)}: its workers change when Claude "
+                             "Code's default does"))
+    if env.get("CLAUDE_CODE_EFFORT_LEVEL"):
+        out.append(Check("warn", "effort", f"CLAUDE_CODE_EFFORT_LEVEL={env['CLAUDE_CODE_EFFORT_LEVEL']} overrides the "
+                         "effort of every profile and agent: unset it"))
+    return out or [Check("ok", "models", "every worker profile sets its model and effort")]
+
+
+def run(ws: Workspace | None, claude_json: Path | None = None, env=None) -> list[Check]:
     checks: list[Check] = []
     py = sys.version_info
     checks.append(Check("ok" if py >= (3, 11) else "fail", "python", f"{py.major}.{py.minor}.{py.micro}"))
@@ -134,6 +150,7 @@ def run(ws: Workspace | None, claude_json: Path | None = None) -> list[Check]:
             checks.append(Check("ok", f"repo {name}", detail + src))
         if not repo.tiers.get("rules"):
             checks.append(Check("warn", f"repo {name}", "no tier rules: every change gets the unknown tier"))
+    checks += model_checks(ws, os.environ if env is None else env)
     trusted = trusted_folders(claude_json)
     if ws.data.get("dispatch", {}).get("add_workspace_dir", True):
         checks.append(trust_check("trust workspace", ws.root, trusted, "workers get it with --add-dir"))

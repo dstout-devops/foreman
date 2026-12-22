@@ -201,3 +201,18 @@ def test_check_refuses_uncommitted_files(workspace, tmp_path):
     for where in (left, tmp_path / "gone"):
         working(workspace, worktree=where.as_posix())
         assert errors() == ""
+
+
+def test_review_verdicts_are_recorded_beside_the_model(workspace):
+    working(workspace, model="m-1", effort="medium", claude_version="2.1.354")
+    ws = workspace.load()
+    land.record_review(ws, "a", "NEEDS_WORK")
+    assert land.record_review(ws, "a", "PASS") == "round 1: PASS; model m-1, effort medium, claude 2.1.354"
+    t = parse(ws.root / "board" / "tasks" / "a.md")
+    assert [r.split(";")[0] for r in t.meta["reviews"]] == ["round 1: NEEDS_WORK", "round 1: PASS"]
+    assert t.sections["Report"].strip()  # the rest of the file is left alone
+    with pytest.raises(land.LandError):
+        land.record_review(ws, "a", "FINE")
+    workspace.task("r", status="ready")
+    with pytest.raises(land.LandError):
+        land.record_review(ws, "r", "PASS")

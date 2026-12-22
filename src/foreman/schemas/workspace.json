@@ -66,10 +66,10 @@
       "properties": {
         "block_precompact_when_dirty": {
           "type": "boolean"
-        },
-        "rotate_on_milestone": {
-          "type": "boolean"
         }
+      },
+      "removed": {
+        "rotate_on_milestone": "delete it (0.2.0). Nothing read it; rotate at milestones with /foreman:rotate"
       }
     },
     "full_runs": {

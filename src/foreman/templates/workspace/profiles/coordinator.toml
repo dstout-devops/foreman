@@ -1,3 +1,0 @@
-description = "The coordinator session in this workspace: plans, routes, judges; writes only the ledger"
-role = "coordinator"
-effort = "high"

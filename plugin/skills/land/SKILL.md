@@ -13,6 +13,7 @@ description: Review and land a foreman worker's branch - mechanical checks, a cl
    in doubt, run the tier command yourself in the worktree: `foreman tier <repo> <base>...<branch>` prints it.
 3. **Review**: run the `reviewer` agent on the diff (`git diff <base>...<branch>` in the repo) with only the task's
    Validation and Brief, not this conversation. Its first word is PASS or NEEDS_WORK.
+   - Record it: `foreman land review <id> PASS` (or `NEEDS_WORK`). The task then shows which model and effort passed.
    - NEEDS_WORK: `foreman steer <id> "<the findings>"` if the worker is still live. If it has ended, write the
      findings into the Brief and run `foreman dispatch <id> --again`: the next round starts from the task's branch, so
      its work carries over. Do not fix it yourself in the coordinator.

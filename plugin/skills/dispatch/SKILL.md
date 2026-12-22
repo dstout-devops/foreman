@@ -7,7 +7,8 @@ description: Start ready foreman tasks in background worker sessions, each in it
 1. **Pick tasks**: `ready`, dependencies done, within each repo's `max_writers` and the workspace's resources.
    `foreman lint` and the board show the room. Prefer fewer writers you can review over more you cannot: review is
    the bottleneck. Tightly sequential work stays one task.
-2. **Dry run each**: `foreman dispatch <id> --dry-run`. It shows the profile, the worker's session name, branch,
+   A small change whose Brief leaves nothing to decide may name the cheaper `worker-small` in its `profile`.
+2. **Dry run each**: `foreman dispatch <id> --dry-run`. It shows the profile, its model and effort, the worker's session name, branch,
    worktree, lease, the exact `claude` command and anything that refuses it (status, missing `writes`, overlapping
    writes with an in-flight task, a cap or a resource). Fix the ledger rather than force past it.
 3. **Dispatch**: `foreman dispatch <id>`. It claims the task, commits the ledger, starts
