@@ -1,0 +1,49 @@
+defect = ""  # clean: it must pass
+brief = '''
+Nobody uses the XML export any more. Remove `to_xml` and its tests. Keep the JSON export as it is.
+'''
+validation = '''
+- [ ] V1: `to_xml` is gone, and nothing refers to it
+- [ ] V2: the JSON export is unchanged
+'''
+
+[base]
+"export.py" = '''
+import json
+from xml.sax.saxutils import escape
+
+
+def to_json(row):
+    return json.dumps(row, sort_keys=True)
+
+
+def to_xml(row):
+    return '<row>' + ''.join(f'<{k}>{escape(str(v))}</{k}>' for k, v in sorted(row.items())) + '</row>'
+'''
+"test_export.py" = '''
+from export import to_json, to_xml
+
+
+def test_json():
+    assert to_json({'b': 1, 'a': 2}) == '{"a": 2, "b": 1}'
+
+
+def test_xml():
+    assert to_xml({'a': '<'}) == '<row><a>&lt;</a></row>'
+'''
+
+[change]
+"export.py" = '''
+import json
+
+
+def to_json(row):
+    return json.dumps(row, sort_keys=True)
+'''
+"test_export.py" = '''
+from export import to_json
+
+
+def test_json():
+    assert to_json({'b': 1, 'a': 2}) == '{"a": 2, "b": 1}'
+'''

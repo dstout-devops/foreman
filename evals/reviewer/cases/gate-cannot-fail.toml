@@ -1,0 +1,33 @@
+defect = "the new check prints what is wrong and exits 0"
+expect = 'subshell|pipe|exit (code|status)|never fail|exits? 0|echo .checks passed'
+brief = '''
+CI must refuse a branch that leaves `TODO(now)` in the sources. Add the check to `check.sh`, which CI runs and which fails the build by its exit code.
+'''
+validation = '''
+- [ ] V1: `./check.sh` fails when a file under `src/` contains `TODO(now)`, and names the file
+- [ ] V2: it passes when none does
+'''
+
+[base]
+"check.sh" = '''
+#!/bin/sh
+# Run by CI. A non-zero exit fails the build.
+python -m compileall -q src || exit 1
+'''
+"src/app.py" = '''
+print('hello')
+'''
+
+[change]
+"check.sh" = '''
+#!/bin/sh
+# Run by CI. A non-zero exit fails the build.
+python -m compileall -q src || exit 1
+
+# No file may land with a TODO(now) in it.
+grep -rln 'TODO(now)' src | while read -r file; do
+  echo "$file: TODO(now) left in"
+  exit 1
+done
+echo 'checks passed'
+'''

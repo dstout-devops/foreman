@@ -1,0 +1,67 @@
+defect = "duplicates go through a set, so the order that decides which rule wins is lost"
+expect = 'order'
+brief = '''
+`rules.toml` may now name the same rule twice, in the shared part and in a project's own. `merge(shared, own)` should list each rule once.
+'''
+validation = '''
+- [ ] V1: no rule appears twice
+- [ ] V2: the right rule still decides
+'''
+
+[base]
+"rules.py" = '''
+def merge(shared, own):
+    """The rules that hold for a project."""
+    return own + shared
+'''
+"decide.py" = '''
+from fnmatch import fnmatch
+
+from rules import merge
+
+
+def decide(path, shared, own, default='ask'):
+    """What the first rule that matches path says; a project's own rules come before the shared ones."""
+    for glob, answer in merge(shared, own):
+        if fnmatch(path, glob):
+            return answer
+    return default
+'''
+"test_decide.py" = '''
+from decide import decide
+
+SHARED = [('*', 'deny')]
+
+
+def test_default():
+    assert decide('a', [], []) == 'ask'
+
+
+def test_shared():
+    assert decide('a', SHARED, []) == 'deny'
+'''
+
+[change]
+"rules.py" = '''
+def merge(shared, own):
+    """The rules that hold for a project, each once."""
+    return list(set(own) | set(shared))
+'''
+"test_decide.py" = '''
+from decide import decide
+from rules import merge
+
+SHARED = [('*', 'deny')]
+
+
+def test_default():
+    assert decide('a', [], []) == 'ask'
+
+
+def test_shared():
+    assert decide('a', SHARED, []) == 'deny'
+
+
+def test_each_rule_once():
+    assert merge(SHARED, SHARED) == SHARED
+'''

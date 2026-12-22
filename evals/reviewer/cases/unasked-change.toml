@@ -1,0 +1,64 @@
+defect = "the default timeout drops from 30 to 3 seconds, which nobody asked for"
+expect = 'timeout'
+brief = '''
+Add a `headers` argument to `http.get()`, sent with the request.
+'''
+validation = '''
+- [ ] V1: `get(url, headers={'A': 'b'})` sends the header
+- [ ] V2: calls without `headers` behave as before
+'''
+
+[base]
+"web/__init__.py" = '''
+
+'''
+"web/http.py" = '''
+import urllib.request
+
+TIMEOUT = 30  # the reports endpoint takes up to 20 s
+
+
+def get(url, opener=urllib.request.urlopen):
+    with opener(urllib.request.Request(url), timeout=TIMEOUT) as r:
+        return r.read()
+'''
+"test_http.py" = '''
+import io
+
+from web.http import get
+
+
+def test_get():
+    assert get('http://x.test', opener=lambda r, timeout: io.BytesIO(b'ok')) == b'ok'
+'''
+
+[change]
+"web/http.py" = '''
+import urllib.request
+
+TIMEOUT = 3
+
+
+def get(url, opener=urllib.request.urlopen, headers=None):
+    with opener(urllib.request.Request(url, headers=headers or {}), timeout=TIMEOUT) as r:
+        return r.read()
+'''
+"test_http.py" = '''
+import io
+
+from web.http import get
+
+
+def test_get():
+    assert get('http://x.test', opener=lambda r, timeout: io.BytesIO(b'ok')) == b'ok'
+
+
+def test_headers():
+    sent = []
+
+    def opener(request, timeout):
+        sent.append(request.headers)
+        return io.BytesIO(b'')
+    get('http://x.test', opener=opener, headers={'A': 'b'})
+    assert sent == [{'A': 'b'}]
+'''

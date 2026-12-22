@@ -1,0 +1,59 @@
+defect = "CLAUDE.md asks for LF files on every system; the new writer leaves it to the platform"
+expect = 'LF|newline|line end|CRLF'
+brief = '''
+`save(notes, path)` writes the notes, one per line. Add it to `notes.py`, beside `load`.
+'''
+validation = '''
+- [ ] V1: `load(path)` gives back what `save` wrote
+- [ ] V2: saving replaces what was there
+'''
+
+[base]
+"CLAUDE.md" = '''
+# notes
+
+- Runs on Windows and Linux; the owner works on Windows.
+- Files the program writes are UTF-8 with LF line ends on every system: they are committed, and a diff of line ends hides the real one.
+'''
+"notes.py" = '''
+from pathlib import Path
+
+
+def load(path):
+    return Path(path).read_text(encoding='utf-8').splitlines()
+'''
+"test_notes.py" = '''
+from notes import load
+
+
+def test_load(tmp_path):
+    (tmp_path / 'n').write_bytes(b'a\nb\n')
+    assert load(tmp_path / 'n') == ['a', 'b']
+'''
+
+[change]
+"notes.py" = '''
+from pathlib import Path
+
+
+def load(path):
+    return Path(path).read_text(encoding='utf-8').splitlines()
+
+
+def save(notes, path):
+    Path(path).write_text(''.join(f'{n}\n' for n in notes), encoding='utf-8')
+'''
+"test_notes.py" = '''
+from notes import load, save
+
+
+def test_load(tmp_path):
+    (tmp_path / 'n').write_bytes(b'a\nb\n')
+    assert load(tmp_path / 'n') == ['a', 'b']
+
+
+def test_save(tmp_path):
+    save(['old'], tmp_path / 'n')
+    save(['a', 'b'], tmp_path / 'n')
+    assert load(tmp_path / 'n') == ['a', 'b']
+'''

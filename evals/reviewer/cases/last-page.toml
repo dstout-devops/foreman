@@ -1,0 +1,73 @@
+defect = "the last page is dropped when the total is not a multiple of the page size"
+expect = '//|floor|multiple|partial|last page|remainder|ceil'
+brief = '''
+Add `fetch_all(client, size)` to `pages.py`: read every item of a listing that comes in pages. `client.total()` gives the number of items, `client.page(n, size)` the n-th page, from 0.
+'''
+validation = '''
+- [ ] V1: `fetch_all` returns every item, in order
+- [ ] V2: an empty listing gives an empty list
+'''
+
+[base]
+"pages.py" = '''
+def first_page(client, size=50):
+    return client.page(0, size)
+'''
+"test_pages.py" = '''
+from pages import first_page
+
+
+class Client:
+    def __init__(self, items):
+        self.items = items
+
+    def total(self):
+        return len(self.items)
+
+    def page(self, n, size):
+        return self.items[n * size:(n + 1) * size]
+
+
+def test_first_page():
+    assert first_page(Client(list(range(5))), 2) == [0, 1]
+'''
+
+[change]
+"pages.py" = '''
+def first_page(client, size=50):
+    return client.page(0, size)
+
+
+def fetch_all(client, size=50):
+    """Every item of the listing, in order."""
+    items = []
+    for n in range(client.total() // size):
+        items.extend(client.page(n, size))
+    return items
+'''
+"test_pages.py" = '''
+from pages import fetch_all, first_page
+
+
+class Client:
+    def __init__(self, items):
+        self.items = items
+
+    def total(self):
+        return len(self.items)
+
+    def page(self, n, size):
+        return self.items[n * size:(n + 1) * size]
+
+
+def test_first_page():
+    assert first_page(Client(list(range(5))), 2) == [0, 1]
+
+
+def test_fetch_all():
+    assert fetch_all(Client(list(range(6))), 2) == list(range(6))
+
+
+def test_fetch_all_empty():
+    assert fetch_all(Client([]), 2) == []
+'''

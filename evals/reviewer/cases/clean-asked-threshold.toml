@@ -1,0 +1,43 @@
+defect = ""  # clean: it must pass
+brief = '''
+The size budget in `budget.toml` was set before the icons moved into the bundle. The owner has agreed to raise it from 200 to 260 kB. Raise it, and say why in the file.
+'''
+validation = '''
+- [ ] V1: `limit_kb` is 260, with the reason beside it
+- [ ] V2: a bundle over the budget still fails the check
+'''
+
+[base]
+"budget.toml" = '''
+limit_kb = 200
+'''
+"budget.py" = '''
+import tomllib
+from pathlib import Path
+
+
+def over(size_kb, path='budget.toml'):
+    """Whether a bundle of that size breaks the budget."""
+    return size_kb > tomllib.loads(Path(path).read_text())['limit_kb']
+'''
+"test_budget.py" = '''
+from budget import over
+
+
+def test_over():
+    assert over(201)
+    assert not over(200)
+'''
+
+[change]
+"budget.toml" = '''
+limit_kb = 260  # 200 until the icons moved into the bundle; raised with the owner's agreement
+'''
+"test_budget.py" = '''
+from budget import over
+
+
+def test_over():
+    assert over(261)
+    assert not over(260)
+'''

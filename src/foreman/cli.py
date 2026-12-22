@@ -425,6 +425,10 @@ def _print_check(c) -> None:
           + (f"  ->  {t.command}" if t and t.command else ""))
     for f in c.findings:
         print(f"  {f}")
+    if c.ok:
+        gap = land.unverified(c)
+        print(f"  verified: {f'no, {gap}' if gap else f'`{c.command}` passed at {c.tip[:10]}'}")
+        print(f"  for the reviewer: {c.packet}")
     print("ok to review" if c.ok else "not ready")
 
 
@@ -437,11 +441,19 @@ def cmd_land(args) -> int:
             land.mark_review(ws, args.id)
             print(f"{args.id}: -> review")
         return 0 if c.ok else 1
+    if args.land_command == "verify":
+        c, log = land.verify(ws, args.id, fetch=not args.no_fetch)
+        code, seconds = c.task.meta["verified_exit"], c.task.meta["verified_seconds"]
+        print(f"{args.id}: `{c.command}` {'passed' if code == 0 else f'FAILED (exit {code})'} at {c.tip[:10]} in "
+              f"{seconds} s; log: {log}")
+        if code != 0:
+            print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]))
+        return 0 if code == 0 else 1
     if args.land_command == "review":
         print(f"{args.id}: {land.record_review(ws, args.id, args.verdict)}")
         return 0
     if args.land_command == "open":
-        print(land.open_pr(ws, args.id))
+        print(land.open_pr(ws, args.id, waive=args.unverified))
         return 0
     told = land.done(ws, args.id, force=args.force)
     print(f"{args.id}: done" + (f"; told {', '.join(told)}" if told else ""))
@@ -665,7 +677,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("land", help="check a worker's branch, open its PR, close it once merged")
     lsub = s.add_subparsers(dest="land_command", required=True)
-    t = lsub.add_parser("check", help="branch, scope, tier, conflicts, report evidence")
+    t = lsub.add_parser("check", help="branch, scope, tier, conflicts, Report; writes the reviewer's packet")
     t.add_argument("id")
     t.add_argument("--no-fetch", action="store_true", dest="no_fetch")
     t.add_argument("--mark-review", action="store_true", dest="mark_review", help="move working -> review if ok")
@@ -674,8 +686,13 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("id")
     t.add_argument("verdict", choices=land.VERDICTS)
     t.set_defaults(func=cmd_land)
-    t = lsub.add_parser("open", help="push the branch and open a PR (never merges)")
+    t = lsub.add_parser("verify", help="run the tier's command in the worker's worktree and record the result")
     t.add_argument("id")
+    t.add_argument("--no-fetch", action="store_true", dest="no_fetch")
+    t.set_defaults(func=cmd_land)
+    t = lsub.add_parser("open", help="push the branch and open a PR (never merges); needs a green `land verify`")
+    t.add_argument("id")
+    t.add_argument("--unverified", metavar="WHY", help="open it without one; the PR says why")
     t.set_defaults(func=cmd_land)
     t = lsub.add_parser("done", help="once merged: done, and tell in-flight siblings what landed")
     t.add_argument("id")

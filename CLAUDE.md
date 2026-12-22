@@ -26,6 +26,7 @@ the design; [docs/research.md](docs/research.md) holds the evidence behind it.
 | Tests | `python -m pytest -q` |
 | Validate the plugin | `claude plugin validate plugin` |
 | Run the CLI from source | `python -m foreman.cli ...` with `PYTHONPATH=src`, or `pip install -e .` |
+| After changing the reviewer agent (paid runs, see [evals](evals/reviewer/README.md)) | `python evals/reviewer/run.py --arm <old> --arm <new> --max-usd <n> --out <file>` |
 | Try a throwaway workspace | `foreman init <scratch dir> --name demo` |
 
 ## Versioning

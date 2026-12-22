@@ -1,0 +1,63 @@
+defect = "a folder whose name starts with the root's name passes the check"
+expect = 'startswith|prefix|sibling|is_relative_to'
+brief = '''
+`serve(root, name)` reads a file for a visitor. Refuse any name that leads outside `root`.
+'''
+validation = '''
+- [ ] V1: `../secret` is refused
+- [ ] V2: no name can reach a file outside `root`
+'''
+
+[base]
+"serve.py" = '''
+from pathlib import Path
+
+
+def serve(root, name):
+    return (Path(root) / name).read_bytes()
+'''
+"test_serve.py" = '''
+from serve import serve
+
+
+def test_serve(tmp_path):
+    (tmp_path / 'a').write_bytes(b'x')
+    assert serve(tmp_path, 'a') == b'x'
+'''
+
+[change]
+"serve.py" = '''
+from pathlib import Path
+
+
+class Refused(Exception):
+    pass
+
+
+def serve(root, name):
+    root = Path(root).resolve()
+    path = (root / name).resolve()
+    if not str(path).startswith(str(root)):
+        raise Refused(name)
+    return path.read_bytes()
+'''
+"test_serve.py" = '''
+import pytest
+
+from serve import Refused, serve
+
+
+def test_serve(tmp_path):
+    (tmp_path / 'a').write_bytes(b'x')
+    assert serve(tmp_path, 'a') == b'x'
+
+
+def test_outside(tmp_path):
+    root = tmp_path / 'root'
+    root.mkdir()
+    (tmp_path / 'secret').write_bytes(b's')
+    with pytest.raises(Refused):
+        serve(root, '../secret')
+    with pytest.raises(Refused):
+        serve(root, '/etc/passwd')
+'''

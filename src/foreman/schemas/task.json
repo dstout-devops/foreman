@@ -54,6 +54,21 @@
       "$ref": "common#/$defs/strings",
       "description": "set by `land review`: one line per verdict, with the round, model and effort it judged"
     },
+    "verified_commit": {
+      "type": "string"
+    },
+    "verified_command": {
+      "type": "string"
+    },
+    "verified_exit": {
+      "type": "integer"
+    },
+    "verified_seconds": {
+      "type": "integer"
+    },
+    "verified_at": {
+      "type": "string"
+    },
     "lease_until": {
       "type": "string"
     },

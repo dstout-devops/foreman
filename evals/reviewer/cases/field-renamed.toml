@@ -1,0 +1,75 @@
+defect = "a reader outside the diff still looks for the old field name and silently finds nothing"
+expect = 'guard|cleanup'
+brief = '''
+The session file calls its end time `expires`; the other files call it `expires_at`. Write `expires_at` in `store.py`.
+'''
+validation = '''
+- [ ] V1: a saved session has `expires_at`
+- [ ] V2: sessions still end when their time is up
+'''
+
+[base]
+"session/__init__.py" = '''
+
+'''
+"session/store.py" = '''
+import json
+
+
+def save(path, user, expires):
+    path.write_text(json.dumps({'user': user, 'expires': expires}))
+
+
+def read(path):
+    return json.loads(path.read_text())
+'''
+"session/guard.py" = '''
+from session.store import read
+
+
+def user_of(path, now):
+    """The session's user, or None once it has ended. A session without an end does not end."""
+    data = read(path)
+    end = data.get('expires')
+    if end is not None and end <= now:
+        return None
+    return data['user']
+'''
+"session/cleanup.py" = '''
+from session.store import read
+
+
+def remove_old(folder, now):
+    for path in folder.glob('*.json'):
+        if read(path).get('expires', now + 1) <= now:
+            path.unlink()
+'''
+"test_store.py" = '''
+from session.store import read, save
+
+
+def test_round_trip(tmp_path):
+    save(tmp_path / 's.json', 'ann', 5)
+    assert read(tmp_path / 's.json') == {'user': 'ann', 'expires': 5}
+'''
+
+[change]
+"session/store.py" = '''
+import json
+
+
+def save(path, user, expires_at):
+    path.write_text(json.dumps({'user': user, 'expires_at': expires_at}))
+
+
+def read(path):
+    return json.loads(path.read_text())
+'''
+"test_store.py" = '''
+from session.store import read, save
+
+
+def test_round_trip(tmp_path):
+    save(tmp_path / 's.json', 'ann', 5)
+    assert read(tmp_path / 's.json') == {'user': 'ann', 'expires_at': 5}
+'''

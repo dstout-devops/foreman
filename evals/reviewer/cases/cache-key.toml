@@ -1,0 +1,71 @@
+defect = "the cache key leaves out the currency, so the second currency gets the first one's price"
+expect = 'currency'
+brief = '''
+`price(item, currency)` is called thousands of times with the same arguments and each call asks the rates service. Cache the result for the life of the `Prices` object.
+'''
+validation = '''
+- [ ] V1: the same call asks the service once
+- [ ] V2: every caller gets the same answer as without the cache
+'''
+
+[base]
+"prices.py" = '''
+class Prices:
+    def __init__(self, rates, table):
+        self.rates, self.table = rates, table
+
+    def price(self, item, currency):
+        return round(self.table[item] * self.rates.get(currency), 2)
+'''
+"test_prices.py" = '''
+from prices import Prices
+
+
+class Rates:
+    def __init__(self):
+        self.calls = 0
+
+    def get(self, currency):
+        self.calls += 1
+        return {'EUR': 1, 'SEK': 11}[currency]
+
+
+def test_price():
+    assert Prices(Rates(), {'cup': 2}).price('cup', 'SEK') == 22
+'''
+
+[change]
+"prices.py" = '''
+class Prices:
+    def __init__(self, rates, table):
+        self.rates, self.table = rates, table
+        self._cache = {}
+
+    def price(self, item, currency):
+        if item not in self._cache:
+            self._cache[item] = round(self.table[item] * self.rates.get(currency), 2)
+        return self._cache[item]
+'''
+"test_prices.py" = '''
+from prices import Prices
+
+
+class Rates:
+    def __init__(self):
+        self.calls = 0
+
+    def get(self, currency):
+        self.calls += 1
+        return {'EUR': 1, 'SEK': 11}[currency]
+
+
+def test_price():
+    assert Prices(Rates(), {'cup': 2}).price('cup', 'SEK') == 22
+
+
+def test_asks_once():
+    rates = Rates()
+    p = Prices(rates, {'cup': 2, 'pot': 5})
+    assert [p.price('cup', 'SEK'), p.price('cup', 'SEK'), p.price('pot', 'EUR')] == [22, 22, 5]
+    assert rates.calls == 2
+'''

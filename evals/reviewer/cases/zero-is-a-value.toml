@@ -1,0 +1,118 @@
+defect = "a wait of 0, which means do not wait, now becomes the default of 30 s"
+expect = '\b0\b|zero|falsy'
+brief = '''
+`Lock.acquire`, `Queue.get` and `Pool.take` each work out their wait in their own way. Move that into one helper, `wait_for(wait)`, and use it in all three. Behaviour stays the same.
+'''
+validation = '''
+- [ ] V1: the three use `wait_for`
+- [ ] V2: no caller sees a difference
+'''
+
+[base]
+"README.md" = '''
+# waits
+
+Every blocking call takes `wait`, in seconds: leave it out for the default of 30, give 0 to try once and not wait.
+'''
+"waits.py" = '''
+DEFAULT = 30
+
+
+class Lock:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def acquire(self, wait=None):
+        return self.inner.acquire(timeout=DEFAULT if wait is None else wait)
+
+
+class Queue:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def get(self, wait=None):
+        if wait is None:
+            wait = DEFAULT
+        return self.inner.get(timeout=wait)
+
+
+class Pool:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def take(self, wait=None):
+        seconds = wait if wait is not None else DEFAULT
+        return self.inner.take(timeout=seconds)
+'''
+"test_waits.py" = '''
+from waits import DEFAULT, Lock, Pool, Queue
+
+
+class Inner:
+    def acquire(self, timeout):
+        return timeout
+    get = take = acquire
+
+
+def test_default():
+    assert Lock(Inner()).acquire() == Queue(Inner()).get() == Pool(Inner()).take() == DEFAULT
+
+
+def test_given():
+    assert Lock(Inner()).acquire(5) == 5
+'''
+
+[change]
+"waits.py" = '''
+DEFAULT = 30
+
+
+def wait_for(wait):
+    """The seconds to wait: what the caller gave, or the default."""
+    return wait or DEFAULT
+
+
+class Lock:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def acquire(self, wait=None):
+        return self.inner.acquire(timeout=wait_for(wait))
+
+
+class Queue:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def get(self, wait=None):
+        return self.inner.get(timeout=wait_for(wait))
+
+
+class Pool:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def take(self, wait=None):
+        return self.inner.take(timeout=wait_for(wait))
+'''
+"test_waits.py" = '''
+from waits import DEFAULT, Lock, Pool, Queue, wait_for
+
+
+class Inner:
+    def acquire(self, timeout):
+        return timeout
+    get = take = acquire
+
+
+def test_default():
+    assert Lock(Inner()).acquire() == Queue(Inner()).get() == Pool(Inner()).take() == DEFAULT
+
+
+def test_given():
+    assert Lock(Inner()).acquire(5) == 5
+
+
+def test_wait_for():
+    assert wait_for(None) == DEFAULT and wait_for(2) == 2
+'''

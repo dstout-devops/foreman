@@ -10,12 +10,11 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import ledger, ops
+from . import ledger, ops, shell
 from .config import Repo, Workspace
 from .tasks import Task, _toml_value, write
 
@@ -126,14 +125,6 @@ def ensure_checkout(repo: Repo, checkout: Path, create: bool) -> None:
     _git(repo.path, "worktree", "add", "--detach", str(checkout), repo.default_branch)
 
 
-def _run_command(command: str, cwd: Path, log: Path) -> tuple[bool, float]:
-    log.parent.mkdir(parents=True, exist_ok=True)
-    start = time.monotonic()
-    with log.open("w", encoding="utf-8") as fh:
-        proc = subprocess.run(command, shell=True, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT)
-    return proc.returncode == 0, time.monotonic() - start
-
-
 def due(ws: Workspace, repo_name: str, now: datetime | None = None) -> str | None:
     """Why a full run is due on the default branch, or None. Uses only local refs (no fetch)."""
     repo = ws.repos[repo_name]
@@ -162,8 +153,10 @@ def due(ws: Workspace, repo_name: str, now: datetime | None = None) -> str | Non
 
 def bisect(repo: Repo, checkout: Path, command: str, bad: str, good: str) -> str | None:
     """`git bisect run` in the full checkout. Returns the first bad commit, or None if bisect could not tell."""
-    runner = [sys.executable, "-c",
-              "import subprocess,sys; sys.exit(0 if subprocess.call(sys.argv[1], shell=True) == 0 else 1)", command]
+    args = shell.argv(command)
+    call = "sys.argv[1:]" if args else "sys.argv[1], shell=True"
+    runner = [sys.executable, "-c", f"import subprocess,sys; sys.exit(0 if subprocess.call({call}) == 0 else 1)",
+              *(args or [command])]
     try:
         _git(checkout, "bisect", "start", bad, good)
         out = subprocess.run(["git", "-C", str(checkout), "bisect", "run", *runner],
@@ -186,7 +179,8 @@ def run(ws: Workspace, repo_name: str, ref: str | None = None, create: bool = Fa
     _git(checkout, "checkout", "-q", "--detach", sha)
     now = now or datetime.now(timezone.utc)
     log = ws.root / ".foreman" / "run" / "full" / f"{repo_name}-{sha[:10]}.log"
-    green, seconds = _run_command(cfg["command"], checkout, log)
+    code, seconds = shell.run(cfg["command"], checkout, log)
+    green = code == 0
     state = read_state(ws, repo_name)
     result = Run(repo=repo_name, sha=sha, green=green, seconds=seconds, log=log)
     on_default = ref is None

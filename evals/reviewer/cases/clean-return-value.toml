@@ -1,0 +1,87 @@
+defect = ""  # clean: it must pass
+brief = '''
+`parse_line` drops the comment at the end of a line. Return it too: `parse_line(line)` gives `(key, value, comment)`, the comment empty when there is none. Values never contain `#`.
+'''
+validation = '''
+- [ ] V1: `parse_line('a = 1  # why')` is `('a', '1', 'why')`
+- [ ] V2: `read` gives what it gave before
+'''
+
+[base]
+"conf/__init__.py" = '''
+
+'''
+"conf/parse.py" = '''
+def parse_line(line):
+    line = line.split('#', 1)[0]
+    key, value = line.split('=', 1)
+    return key.strip(), value.strip()
+'''
+"conf/files.py" = '''
+from pathlib import Path
+
+from conf.parse import parse_line
+
+
+def read(path):
+    """The settings of a file as a dict."""
+    out = {}
+    for line in Path(path).read_text().splitlines():
+        if line.strip() and not line.startswith('#'):
+            key, value = parse_line(line)
+            out[key] = value
+    return out
+'''
+"test_conf.py" = '''
+from conf.files import read
+from conf.parse import parse_line
+
+
+def test_line():
+    assert parse_line('a = 1') == ('a', '1')
+
+
+def test_read(tmp_path):
+    (tmp_path / 'c').write_text('# top\na = 1  # why\n\nb = 2\n')
+    assert read(tmp_path / 'c') == {'a': '1', 'b': '2'}
+'''
+
+[change]
+"conf/parse.py" = '''
+def parse_line(line):
+    line, _, comment = line.partition('#')
+    key, value = line.split('=', 1)
+    return key.strip(), value.strip(), comment.strip()
+'''
+"conf/files.py" = '''
+from pathlib import Path
+
+from conf.parse import parse_line
+
+
+def read(path):
+    """The settings of a file as a dict."""
+    out = {}
+    for line in Path(path).read_text().splitlines():
+        if line.strip() and not line.startswith('#'):
+            key, value, _ = parse_line(line)
+            out[key] = value
+    return out
+'''
+"test_conf.py" = '''
+from conf.files import read
+from conf.parse import parse_line
+
+
+def test_line():
+    assert parse_line('a = 1') == ('a', '1', '')
+
+
+def test_comment():
+    assert parse_line('a = 1  # why') == ('a', '1', 'why')
+
+
+def test_read(tmp_path):
+    (tmp_path / 'c').write_text('# top\na = 1  # why\n\nb = 2\n')
+    assert read(tmp_path / 'c') == {'a': '1', 'b': '2'}
+'''

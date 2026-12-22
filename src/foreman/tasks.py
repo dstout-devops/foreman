@@ -15,7 +15,8 @@ IN_FLIGHT = ("claimed", "working", "review", "landing")  # their branches are un
 OPEN = ("draft", "ready") + IN_FLIGHT + ("blocked",)
 SECTIONS = ("Brief", "Validation", "Report", "Landed meanwhile")
 KEY_ORDER = ("id", "title", "repo", "status", "tier", "profile", "writer", "session", "started", "lease_until", "branch",
-             "worktree", "model", "effort", "claude_version", "reviews", "pr", "writes", "reads", "depends_on", "plan", "blocked_on", "created", "updated")
+             "worktree", "model", "effort", "claude_version", "reviews",
+             "verified_commit", "verified_command", "verified_exit", "verified_seconds", "verified_at", "pr", "writes", "reads", "depends_on", "plan", "blocked_on", "created", "updated")
 
 
 class TaskFormatError(Exception):

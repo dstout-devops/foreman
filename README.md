@@ -57,9 +57,9 @@ foreman lint
 | `foreman steer <id> "..."` / `foreman stop <id>` | tell a running worker something / stop it (it may only report) |
 | `foreman reconcile tick\|watch` | bookkeeping against live sessions: leases, finished or stuck workers, shared failures, due full runs, board, commit (`--dispatch`, `--run-full` to act) |
 | `foreman full <repo>` | run the full tier in its dedicated checkout; record it in `runs/`; a red run bisects and raises a task (`--due`, `--ref`, `--create`) |
-| `foreman land check\|review\|open\|done <id>` | check a worker's branch (scope, tier, conflicts, evidence); record the reviewer's verdict; push and open its PR; close it once merged and tell sibling tasks |
+| `foreman land check\|verify\|review\|open\|done <id>` | check a worker's branch (scope, tier, conflicts, Report); run its tier's command and record the result; record the reviewer's verdict; push and open its PR, which needs a green `verify`; close it once merged and tell sibling tasks |
 
-Plugin (`/foreman:plan`, `dispatch`, `land`, `rotate`, `garden`, `onboard`; agents `reviewer` and `evidence-checker`; coordinator hooks): in a session whose directory is inside a
+Plugin (`/foreman:plan`, `dispatch`, `land`, `rotate`, `garden`, `onboard`; agent `reviewer`; coordinator hooks): in a session whose directory is inside a
 workspace, the brief is injected at start, resume, `/clear` and after compaction; `/compact` is refused while the
 workspace has uncommitted changes; each turn ends with the board regenerated and the ledger lint-clean. Outside a
 workspace the hooks do nothing. The hooks run `python`, which must be the Python foreman is installed in.

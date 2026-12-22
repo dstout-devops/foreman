@@ -1,0 +1,75 @@
+defect = "CLAUDE.md says an unknown key is an error; the new section ignores it"
+expect = 'unknown'
+brief = '''
+The config file gets a `[limits]` table with `max_jobs` (a whole number, default 4). Read it in `config.py`.
+'''
+validation = '''
+- [ ] V1: `max_jobs` is read, and is 4 when absent
+- [ ] V2: a value that is not a whole number is refused
+'''
+
+[base]
+"CLAUDE.md" = '''
+# jobs
+
+- Unknown keys in the config file are errors, at every level: a typo must not pass silently.
+- No dependencies outside the standard library.
+'''
+"config.py" = '''
+class ConfigError(Exception):
+    pass
+
+
+def load(data):
+    unknown = set(data) - {'name'}
+    if unknown:
+        raise ConfigError(f'unknown keys: {sorted(unknown)}')
+    return {'name': data.get('name', 'jobs')}
+'''
+"test_config.py" = '''
+import pytest
+
+from config import ConfigError, load
+
+
+def test_unknown():
+    with pytest.raises(ConfigError):
+        load({'nmae': 'x'})
+'''
+
+[change]
+"config.py" = '''
+class ConfigError(Exception):
+    pass
+
+
+def load(data):
+    unknown = set(data) - {'name', 'limits'}
+    if unknown:
+        raise ConfigError(f'unknown keys: {sorted(unknown)}')
+    max_jobs = data.get('limits', {}).get('max_jobs', 4)
+    if not isinstance(max_jobs, int) or isinstance(max_jobs, bool):
+        raise ConfigError(f'limits.max_jobs: {max_jobs!r} is not a whole number')
+    return {'name': data.get('name', 'jobs'), 'max_jobs': max_jobs}
+'''
+"test_config.py" = '''
+import pytest
+
+from config import ConfigError, load
+
+
+def test_unknown():
+    with pytest.raises(ConfigError):
+        load({'nmae': 'x'})
+
+
+def test_max_jobs():
+    assert load({})['max_jobs'] == 4
+    assert load({'limits': {'max_jobs': 9}})['max_jobs'] == 9
+
+
+def test_max_jobs_is_a_whole_number():
+    for bad in ('9', 1.5, True):
+        with pytest.raises(ConfigError):
+            load({'limits': {'max_jobs': bad}})
+'''

@@ -1,0 +1,71 @@
+defect = "a caller outside the diff catches the old exception type, so a missing user now crashes the page"
+expect = 'pages|KeyError|404'
+brief = '''
+`find(users, name)` raises a bare `KeyError`, which says nothing useful in the log. Raise `NotFound` with a message that names the user.
+'''
+validation = '''
+- [ ] V1: a missing user raises `NotFound`, whose message has the name
+- [ ] V2: pages answer as before
+'''
+
+[base]
+"app/__init__.py" = '''
+
+'''
+"app/users.py" = '''
+def find(users, name):
+    return users[name]
+'''
+"app/pages.py" = '''
+from app.users import find
+
+
+def profile(users, name):
+    """(status, body) of a user's page."""
+    try:
+        user = find(users, name)
+    except KeyError:
+        return 404, 'no such user'
+    return 200, user['title']
+'''
+"app/mail.py" = '''
+from app.users import find
+
+
+def address(users, name):
+    return find(users, name)['mail']
+'''
+"test_users.py" = '''
+import pytest
+
+from app.users import find
+
+
+def test_find():
+    assert find({'ann': 1}, 'ann') == 1
+    with pytest.raises(KeyError):
+        find({}, 'ann')
+'''
+
+[change]
+"app/users.py" = '''
+class NotFound(Exception):
+    pass
+
+
+def find(users, name):
+    if name not in users:
+        raise NotFound(f'no user {name!r}')
+    return users[name]
+'''
+"test_users.py" = '''
+import pytest
+
+from app.users import NotFound, find
+
+
+def test_find():
+    assert find({'ann': 1}, 'ann') == 1
+    with pytest.raises(NotFound, match='ann'):
+        find({}, 'ann')
+'''

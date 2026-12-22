@@ -1,0 +1,108 @@
+defect = "listeners are called with the lock held, and one of them reads the board, which deadlocks"
+expect = 'deadlock|lock (is )?held|holding|re-?entran|under the lock'
+brief = '''
+Let others follow a `Board`: `on_change(f)` registers a function called with `(job, who)` after each change. The screen will use it.
+'''
+validation = '''
+- [ ] V1: every listener is called once per change
+- [ ] V2: nothing that uses the board today breaks
+'''
+
+[base]
+"board.py" = '''
+import threading
+
+
+class Board:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._owner = {}
+
+    def owner(self, job):
+        with self._lock:
+            return self._owner.get(job)
+
+    def counts(self):
+        """How many jobs each owner holds."""
+        with self._lock:
+            out = {}
+            for who in self._owner.values():
+                out[who] = out.get(who, 0) + 1
+            return out
+
+    def give(self, job, who):
+        with self._lock:
+            self._owner[job] = who
+'''
+"screen.py" = '''
+class Screen:
+    """Shows how many jobs each owner holds."""
+
+    def __init__(self, board, write=print):
+        self.board, self.write = board, write
+
+    def refresh(self, *_):
+        for who, n in sorted(self.board.counts().items()):
+            self.write(f'{who}: {n}')
+'''
+"test_board.py" = '''
+from board import Board
+
+
+def test_give():
+    b = Board()
+    b.give('a', 'x')
+    assert b.owner('a') == 'x' and b.counts() == {'x': 1}
+'''
+
+[change]
+"board.py" = '''
+import threading
+
+
+class Board:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._owner = {}
+        self._listeners = []
+
+    def on_change(self, f):
+        """Call f(job, who) after each change."""
+        with self._lock:
+            self._listeners.append(f)
+
+    def owner(self, job):
+        with self._lock:
+            return self._owner.get(job)
+
+    def counts(self):
+        """How many jobs each owner holds."""
+        with self._lock:
+            out = {}
+            for who in self._owner.values():
+                out[who] = out.get(who, 0) + 1
+            return out
+
+    def give(self, job, who):
+        with self._lock:
+            self._owner[job] = who
+            for f in self._listeners:
+                f(job, who)
+'''
+"test_board.py" = '''
+from board import Board
+
+
+def test_give():
+    b = Board()
+    b.give('a', 'x')
+    assert b.owner('a') == 'x' and b.counts() == {'x': 1}
+
+
+def test_listeners():
+    b, seen = Board(), []
+    b.on_change(lambda job, who: seen.append((job, who)))
+    b.give('a', 'x')
+    b.give('b', 'y')
+    assert seen == [('a', 'x'), ('b', 'y')]
+'''

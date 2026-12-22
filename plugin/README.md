@@ -4,8 +4,7 @@ The Claude Code side of the engine: skills (`/foreman:*`), agents and hooks. It 
 skill and hook calls the `foreman` CLI, which reads the active workspace.
 
 0.1.2 has the coordinator hooks (SessionStart, PreCompact, Stop; see `docs/architecture.md`), the skills
-`/foreman:plan`, `dispatch`, `land`, `rotate`, `garden` and `onboard`, and the agents `reviewer` and
-`evidence-checker`. Worker hooks are not in this plugin: `foreman dispatch` writes them into each worker's settings,
+`/foreman:plan`, `dispatch`, `land`, `rotate`, `garden` and `onboard`, and the agent `reviewer`. Worker hooks are not in this plugin: `foreman dispatch` writes them into each worker's settings,
 so they cost nothing in other sessions.
 
 Every plugin hook must exit 0 at once in a session that is not a foreman coordinator (its working directory is

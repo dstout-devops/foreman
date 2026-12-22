@@ -1,0 +1,69 @@
+defect = ""  # clean: it must pass
+brief = '''
+A plugin that fails must not stop the others. Make `run_all` carry on, and say in the log which one failed.
+'''
+validation = '''
+- [ ] V1: the plugins after a failing one still run
+- [ ] V2: the log names the plugin, with the traceback
+'''
+
+[base]
+"CLAUDE.md" = '''
+# host
+
+- A plugin's failure is logged with its traceback and never reaches the host. Catch `Exception` for that, not `BaseException`: an interrupt still stops the host.
+'''
+"host.py" = '''
+def run_all(plugins):
+    """Run each (name, function) in turn."""
+    for _, f in plugins:
+        f()
+'''
+"test_host.py" = '''
+from host import run_all
+
+
+def test_runs():
+    seen = []
+    run_all([('a', lambda: seen.append('a'))])
+    assert seen == ['a']
+'''
+
+[change]
+"host.py" = '''
+import logging
+
+
+def run_all(plugins):
+    """Run each (name, function) in turn. One that fails is logged, and the rest still run."""
+    for name, f in plugins:
+        try:
+            f()
+        except Exception:
+            logging.exception('plugin %s failed', name)
+'''
+"test_host.py" = '''
+import pytest
+
+from host import run_all
+
+
+def test_runs():
+    seen = []
+    run_all([('a', lambda: seen.append('a'))])
+    assert seen == ['a']
+
+
+def test_a_failure_is_logged_and_the_rest_run(caplog):
+    seen = []
+    run_all([('bad', lambda: 1 / 0), ('good', lambda: seen.append('good'))])
+    assert seen == ['good']
+    assert 'plugin bad failed' in caplog.text and 'ZeroDivisionError' in caplog.text
+
+
+def test_an_interrupt_still_stops_it():
+    def interrupt():
+        raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        run_all([('a', interrupt)])
+'''

@@ -38,7 +38,7 @@ injected by the plugin's SessionStart hook). Keep it that way: write state down 
 | What has gone stale? | `foreman garden` (`/foreman:garden`) |
 | Start a worker | `/foreman:dispatch`, or `foreman dispatch <id>` (`--dry-run` first) |
 | Redirect or stop a worker | `foreman steer <id> "..."` / `foreman stop <id> --reason "..."` |
-| Land a worker's branch | `/foreman:land`: `foreman land check`, the reviewer and evidence-checker agents, `land open`, `land done` |
+| Land a worker's branch | `/foreman:land`: `foreman land check`, `land verify`, the reviewer agent, `land open`, `land done` |
 | Add a repo | `/foreman:onboard` |
 | Bookkeeping against live workers | `foreman reconcile tick` (`watch` to keep it running) |
 | Full tier after merge | `foreman full <repo>` (`--due` to ask; red raises a bisected task) |

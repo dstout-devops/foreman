@@ -1,0 +1,50 @@
+defect = ""  # clean: it must pass
+brief = '''
+Prices are to be shown without cents when they are whole: `12 EUR`, not `12.00 EUR`. Others keep two decimals. Prices are never negative.
+'''
+validation = '''
+- [ ] V1: `show(12)` is `12 EUR`
+- [ ] V2: `show(12.5)` is `12.50 EUR`
+'''
+
+[base]
+"show.py" = '''
+from decimal import Decimal
+
+
+def show(price):
+    return f"{Decimal(str(price)).quantize(Decimal('0.01'))} EUR"
+'''
+"test_show.py" = '''
+from show import show
+
+
+def test_show():
+    assert show(12) == '12.00 EUR'
+    assert show(12.5) == '12.50 EUR'
+'''
+
+[change]
+"show.py" = '''
+from decimal import Decimal
+
+
+def show(price):
+    """The price to the cent, without the cents when they are zero."""
+    text = str(Decimal(str(price)).quantize(Decimal('0.01')))
+    return f"{text.removesuffix('.00')} EUR"
+'''
+"test_show.py" = '''
+from show import show
+
+
+def test_whole_prices_have_no_cents():
+    assert show(12) == '12 EUR'
+    assert show(100) == '100 EUR'
+    assert show(0) == '0 EUR'
+
+
+def test_others_have_two_decimals():
+    assert show(12.5) == '12.50 EUR'
+    assert show(12.01) == '12.01 EUR'
+'''
