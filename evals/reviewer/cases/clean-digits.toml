@@ -1,0 +1,54 @@
+defect = ""  # clean: it must pass
+brief = '''
+`slug()` must keep digits: `Release 2 Notes` should give `release-2-notes`.
+'''
+validation = '''
+- [ ] V1: `slug('Release 2 Notes')` is `release-2-notes`
+- [ ] V2: the existing behaviour is unchanged
+'''
+
+[base]
+"slug.py" = '''
+import re
+
+
+def slug(text):
+    text = re.sub(r'[^a-z]+', '-', text.lower())
+    return text.strip('-')
+'''
+"test_slug.py" = '''
+from slug import slug
+
+
+def test_words():
+    assert slug('Hello, World') == 'hello-world'
+
+
+def test_underscores_are_separators():
+    assert slug('a_b') == 'a-b'
+'''
+
+[change]
+"slug.py" = '''
+import re
+
+
+def slug(text):
+    text = re.sub(r'[^a-z0-9]+', '-', text.lower())
+    return text.strip('-')
+'''
+"test_slug.py" = '''
+from slug import slug
+
+
+def test_words():
+    assert slug('Hello, World') == 'hello-world'
+
+
+def test_underscores_are_separators():
+    assert slug('a_b') == 'a-b'
+
+
+def test_digits():
+    assert slug('Release 2 Notes') == 'release-2-notes'
+'''

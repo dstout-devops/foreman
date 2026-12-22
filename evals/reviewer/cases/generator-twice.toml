@@ -1,0 +1,76 @@
+defect = "the rows are iterated twice, and one caller passes a generator, so its report is empty"
+expect = 'generator|exhaust|consum|from_csv|iterator'
+brief = '''
+The report's header should show how many rows there are: `3 rows`. `render(rows)` in `report.py` builds the text.
+'''
+validation = '''
+- [ ] V1: the first line is `<n> rows`
+- [ ] V2: every report the program makes keeps its rows
+'''
+
+[base]
+"report.py" = '''
+def render(rows):
+    """The report as text: a title, then a line per row."""
+    lines = ['report']
+    for name, value in rows:
+        lines.append(f'{name:<10}{value:>8}')
+    return '\n'.join(lines)
+'''
+"sources.py" = '''
+import csv
+
+
+def from_dict(data):
+    return sorted(data.items())
+
+
+def from_csv(path):
+    """The rows of a file, one at a time: some are larger than memory."""
+    with open(path, newline='') as fh:
+        for name, value in csv.reader(fh):
+            yield name, value
+'''
+"main.py" = '''
+import sys
+
+from report import render
+from sources import from_csv
+
+
+def main(path):
+    sys.stdout.write(render(from_csv(path)) + '\n')
+
+
+if __name__ == '__main__':
+    main(sys.argv[1])
+'''
+"test_report.py" = '''
+from report import render
+
+
+def test_render():
+    assert render([('a', 1)]).splitlines()[1] == 'a                1'
+'''
+
+[change]
+"report.py" = '''
+def render(rows):
+    """The report as text: how many rows, then a line per row."""
+    lines = [f'{sum(1 for _ in rows)} rows']
+    for name, value in rows:
+        lines.append(f'{name:<10}{value:>8}')
+    return '\n'.join(lines)
+'''
+"test_report.py" = '''
+from report import render
+
+
+def test_render():
+    assert render([('a', 1)]).splitlines()[1] == 'a                1'
+
+
+def test_count():
+    assert render([('a', 1), ('b', 2), ('c', 3)]).splitlines()[0] == '3 rows'
+    assert len(render([('a', 1), ('b', 2)]).splitlines()) == 3
+'''

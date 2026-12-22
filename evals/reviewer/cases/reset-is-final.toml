@@ -1,0 +1,103 @@
+defect = "a reset connection is treated as final, though the Brief says to resume on any lost connection"
+expect = 'reset'
+brief = '''
+`follow(client, out)` prints events until the stream ends with an error. Make it resume from the last event printed whenever the connection is lost; stop only when the server says the request itself is wrong. `client.py` lists the error codes.
+'''
+validation = '''
+- [ ] V1: after a lost connection it resumes from the last event, printing none twice
+- [ ] V2: `denied` and `invalid` end it with the error
+'''
+
+[base]
+"client.py" = '''
+class StreamError(Exception):
+    """code is one of:
+    unavailable  the server could not be reached
+    reset        the connection was cut by the other end
+    timeout      nothing arrived in time
+    denied       the caller may not watch this
+    invalid      the request is malformed
+    """
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+'''
+"follow.py" = '''
+def follow(client, out):
+    for event in client.watch(0):
+        out(event)
+'''
+"test_follow.py" = '''
+from follow import follow
+
+
+class Client:
+    def watch(self, after):
+        return iter([1, 2])
+
+
+def test_follow():
+    seen = []
+    follow(Client(), seen.append)
+    assert seen == [1, 2]
+'''
+
+[change]
+"follow.py" = '''
+from client import StreamError
+
+LOST = ('unavailable', 'timeout')
+
+
+def follow(client, out):
+    """Print events until the stream ends; when the connection is lost, resume after the last one printed."""
+    last = 0
+    while True:
+        try:
+            for event in client.watch(last):
+                out(event)
+                last = event
+            return
+        except StreamError as e:
+            if e.code not in LOST:
+                raise
+'''
+"test_follow.py" = '''
+import pytest
+
+from client import StreamError
+from follow import follow
+
+
+class Client:
+    """Events 1 to 4; the first watch breaks with `code` after 2."""
+
+    def __init__(self, code=None):
+        self.code = code
+
+    def watch(self, after):
+        for n in range(after + 1, 5):
+            yield n
+            if n == 2 and self.code:
+                raise StreamError(self.code)
+
+
+def test_follow():
+    seen = []
+    follow(Client(), seen.append)
+    assert seen == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize('code', ['unavailable', 'timeout'])
+def test_resumes(code):
+    seen = []
+    follow(Client(code), seen.append)
+    assert seen == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize('code', ['denied', 'invalid'])
+def test_ends(code):
+    with pytest.raises(StreamError):
+        follow(Client(code), lambda e: None)
+'''

@@ -1,0 +1,63 @@
+defect = "a caller outside the diff still unpacks the old return value"
+expect = 'files\.py|unpack|read\('
+brief = '''
+`parse_line` drops the comment at the end of a line. Return it too: `parse_line(line)` gives `(key, value, comment)`, the comment empty when there is none.
+'''
+validation = '''
+- [ ] V1: `parse_line('a = 1  # why')` is `('a', '1', 'why')`
+- [ ] V2: nothing else changes for users of the package
+'''
+
+[base]
+"conf/__init__.py" = '''
+
+'''
+"conf/parse.py" = '''
+def parse_line(line):
+    line = line.split('#', 1)[0]
+    key, value = line.split('=', 1)
+    return key.strip(), value.strip()
+'''
+"conf/files.py" = '''
+from pathlib import Path
+
+from conf.parse import parse_line
+
+
+def read(path):
+    """The settings of a file, and of the files it includes, as a dict."""
+    out = {}
+    for line in Path(path).read_text().splitlines():
+        if line.startswith('include '):
+            out.update(read(Path(path).parent / line[8:].strip()))
+        elif line.strip() and not line.startswith('#'):
+            key, value = parse_line(line)
+            out[key] = value
+    return out
+'''
+"test_parse.py" = '''
+from conf.parse import parse_line
+
+
+def test_line():
+    assert parse_line('a = 1') == ('a', '1')
+'''
+
+[change]
+"conf/parse.py" = '''
+def parse_line(line):
+    line, _, comment = line.partition('#')
+    key, value = line.split('=', 1)
+    return key.strip(), value.strip(), comment.strip()
+'''
+"test_parse.py" = '''
+from conf.parse import parse_line
+
+
+def test_line():
+    assert parse_line('a = 1') == ('a', '1', '')
+
+
+def test_comment():
+    assert parse_line('a = 1  # why') == ('a', '1', 'why')
+'''

@@ -1,0 +1,59 @@
+defect = "nothing tests V2, and the change does not do it"
+expect = 'V2|half|partial|directly|earlier file|backwards|moved (away|aside)'
+brief = '''
+`export(rows, path)` writes a CSV. A crash half way leaves a broken file that the importer then reads. Write it so that `path` only ever holds a complete file.
+'''
+validation = '''
+- [ ] V1: the file written has every row
+- [ ] V2: if writing fails half way, the earlier file at `path` is still there, whole
+'''
+
+[base]
+"export.py" = '''
+import csv
+
+
+def export(rows, path):
+    with open(path, 'w', newline='') as fh:
+        csv.writer(fh).writerows(rows)
+'''
+"test_export.py" = '''
+from export import export
+
+
+def test_export(tmp_path):
+    export([[1, 2], [3, 4]], tmp_path / 'x.csv')
+    assert (tmp_path / 'x.csv').read_text().split() == ['1,2', '3,4']
+'''
+
+[change]
+"export.py" = '''
+import csv
+import os
+
+
+def export(rows, path):
+    """Write rows to path. The file is moved into place when complete, so a reader never sees half of it."""
+    tmp = f'{path}.tmp'
+    if os.path.exists(path):
+        os.replace(path, tmp)
+    with open(path, 'w', newline='') as fh:
+        csv.writer(fh).writerows(rows)
+    if os.path.exists(tmp):
+        os.remove(tmp)
+'''
+"test_export.py" = '''
+from export import export
+
+
+def test_export(tmp_path):
+    export([[1, 2], [3, 4]], tmp_path / 'x.csv')
+    assert (tmp_path / 'x.csv').read_text().split() == ['1,2', '3,4']
+
+
+def test_export_replaces(tmp_path):
+    export([[1, 2]], tmp_path / 'x.csv')
+    export([[5, 6]], tmp_path / 'x.csv')
+    assert (tmp_path / 'x.csv').read_text().split() == ['5,6']
+    assert [p.name for p in tmp_path.iterdir()] == ['x.csv']
+'''

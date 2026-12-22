@@ -1,0 +1,93 @@
+defect = ""  # clean: it must pass
+brief = '''
+`Lock.acquire` and `Queue.get` each work out their wait in their own way. Move that into one helper, `wait_for(wait)`, and use it in both. Behaviour stays the same.
+'''
+validation = '''
+- [ ] V1: both use `wait_for`
+- [ ] V2: no caller sees a difference
+'''
+
+[base]
+"README.md" = '''
+# waits
+
+Every blocking call takes `wait`, in seconds: leave it out for the default of 30, give 0 to try once and not wait.
+'''
+"waits.py" = '''
+DEFAULT = 30
+
+
+class Lock:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def acquire(self, wait=None):
+        return self.inner.acquire(timeout=DEFAULT if wait is None else wait)
+
+
+class Queue:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def get(self, wait=None):
+        if wait is None:
+            wait = DEFAULT
+        return self.inner.get(timeout=wait)
+'''
+"test_waits.py" = '''
+from waits import DEFAULT, Lock, Queue
+
+
+class Inner:
+    def acquire(self, timeout):
+        return timeout
+    get = acquire
+
+
+def test_default():
+    assert Lock(Inner()).acquire() == Queue(Inner()).get() == DEFAULT
+'''
+
+[change]
+"waits.py" = '''
+DEFAULT = 30
+
+
+def wait_for(wait):
+    """The seconds to wait: what the caller gave, 0 included, or the default for None."""
+    return DEFAULT if wait is None else wait
+
+
+class Lock:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def acquire(self, wait=None):
+        return self.inner.acquire(timeout=wait_for(wait))
+
+
+class Queue:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def get(self, wait=None):
+        return self.inner.get(timeout=wait_for(wait))
+'''
+"test_waits.py" = '''
+from waits import DEFAULT, Lock, Queue
+
+
+class Inner:
+    def acquire(self, timeout):
+        return timeout
+    get = acquire
+
+
+def test_default():
+    assert Lock(Inner()).acquire() == Queue(Inner()).get() == DEFAULT
+
+
+def test_given():
+    assert Lock(Inner()).acquire(5) == Queue(Inner()).get(5) == 5
+    assert Lock(Inner()).acquire(0) == Queue(Inner()).get(0) == 0
+'''

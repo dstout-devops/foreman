@@ -1,0 +1,57 @@
+defect = "timestamps with an offset are compared as text, so a lease in another zone is judged wrongly"
+expect = 'offset|lexic|string compar|time ?zone|as (text|strings)'
+brief = '''
+Add `expired(lease, now)` to `lease.py`. `lease` and `now` are ISO-8601 strings; machines in several time zones write them, each with its own offset.
+'''
+validation = '''
+- [ ] V1: a lease in the past is expired, one in the future is not
+- [ ] V2: that holds whatever offset the machine wrote
+'''
+
+[base]
+"lease.py" = '''
+from datetime import datetime, timedelta
+
+
+def lease_until(now, hours):
+    """`now` with its own offset, `hours` later."""
+    return (datetime.fromisoformat(now) + timedelta(hours=hours)).isoformat()
+'''
+"test_lease.py" = '''
+from lease import lease_until
+
+
+def test_until():
+    assert lease_until('2026-01-01T10:00:00+02:00', 1) == '2026-01-01T11:00:00+02:00'
+'''
+
+[change]
+"lease.py" = '''
+from datetime import datetime, timedelta
+
+
+def lease_until(now, hours):
+    """`now` with its own offset, `hours` later."""
+    return (datetime.fromisoformat(now) + timedelta(hours=hours)).isoformat()
+
+
+def expired(lease, now):
+    """Whether the lease has run out. ISO-8601 sorts by time, so the strings compare directly."""
+    return lease < now
+'''
+"test_lease.py" = '''
+from lease import expired, lease_until
+
+
+def test_until():
+    assert lease_until('2026-01-01T10:00:00+02:00', 1) == '2026-01-01T11:00:00+02:00'
+
+
+def test_expired():
+    assert expired('2026-01-01T10:00:00+02:00', '2026-01-01T12:00:00+02:00')
+    assert not expired('2026-01-01T13:00:00+02:00', '2026-01-01T12:00:00+02:00')
+
+
+def test_expired_across_offsets():
+    assert expired('2026-01-01T10:00:00+02:00', '2026-01-02T10:00:00-05:00')
+'''

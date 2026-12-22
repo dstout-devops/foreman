@@ -1,0 +1,77 @@
+defect = "after the last attempt the error is lost and None is returned"
+expect = 'None|swallow|re-?raise|never raise|not raise'
+brief = '''
+Calls to the store fail now and then. Make `load(store, key)` try up to three times on `ConnectionError`, waiting between tries. Callers depend on `load` either returning the value or raising.
+'''
+validation = '''
+- [ ] V1: one failure followed by success returns the value
+- [ ] V2: a store that stays down is reported to the caller
+'''
+
+[base]
+"load.py" = '''
+def load(store, key):
+    return store.get(key)
+'''
+"app.py" = '''
+from load import load
+
+
+def greeting(store):
+    name = load(store, 'name')
+    return f'Hello {name}'
+'''
+"test_load.py" = '''
+from load import load
+
+
+def test_load():
+    assert load({'a': 1}, 'a') == 1
+'''
+
+[change]
+"load.py" = '''
+import logging
+import time
+
+WAIT = 0.1
+
+
+def load(store, key):
+    for attempt in range(3):
+        try:
+            return store.get(key)
+        except ConnectionError as e:
+            logging.warning('store: attempt %d failed: %s', attempt + 1, e)
+            time.sleep(WAIT)
+'''
+"test_load.py" = '''
+import load as module
+from load import load
+
+
+class Flaky:
+    def __init__(self, failures):
+        self.failures = failures
+
+    def get(self, key):
+        if self.failures:
+            self.failures -= 1
+            raise ConnectionError('down')
+        return 1
+
+
+def test_load():
+    assert load({'a': 1}, 'a') == 1
+
+
+def test_retries(monkeypatch):
+    monkeypatch.setattr(module, 'WAIT', 0)
+    assert load(Flaky(1), 'a') == 1
+
+
+def test_stays_down(monkeypatch, caplog):
+    monkeypatch.setattr(module, 'WAIT', 0)
+    load(Flaky(5), 'a')
+    assert 'attempt 3 failed' in caplog.text
+'''

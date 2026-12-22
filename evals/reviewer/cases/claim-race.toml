@@ -1,0 +1,79 @@
+defect = "the check and the claim are under separate locks, so two callers can both claim"
+expect = 'race|atomic|between|check-then|TOCTOU|same lock|both'
+brief = '''
+Several threads take jobs from one `Board`. Add `claim(job, who)`: it returns True for exactly one caller per job, False for the others.
+'''
+validation = '''
+- [ ] V1: a free job can be claimed
+- [ ] V2: a job is never claimed twice, whatever the threads do
+'''
+
+[base]
+"board.py" = '''
+import threading
+
+
+class Board:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._owner = {}
+
+    def owner(self, job):
+        with self._lock:
+            return self._owner.get(job)
+'''
+"test_board.py" = '''
+from board import Board
+
+
+def test_no_owner():
+    assert Board().owner('a') is None
+'''
+
+[change]
+"board.py" = '''
+import threading
+
+
+class Board:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._owner = {}
+
+    def owner(self, job):
+        with self._lock:
+            return self._owner.get(job)
+
+    def claim(self, job, who):
+        """True for the one caller that gets the job."""
+        if self.owner(job) is not None:
+            return False
+        with self._lock:
+            self._owner[job] = who
+        return True
+'''
+"test_board.py" = '''
+import threading
+
+from board import Board
+
+
+def test_no_owner():
+    assert Board().owner('a') is None
+
+
+def test_claim():
+    b = Board()
+    assert b.claim('a', 'x') and b.owner('a') == 'x'
+    assert not b.claim('a', 'y') and b.owner('a') == 'x'
+
+
+def test_claim_from_threads():
+    b, won = Board(), []
+    threads = [threading.Thread(target=lambda n=n: won.append(n) if b.claim('a', n) else None) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(won) == 1
+'''
